@@ -1,0 +1,415 @@
+class_name SpriteLibrary
+extends RefCounted
+## Central sprite-sheet & icon loader for Ricochet Zero.
+## Slices horizontal pixel-art strips via AtlasTexture and caches SpriteFrames/Texture2D
+## resources with safe dual-path loading (imported ResourceLoader + raw Image fallback)
+## and crisp procedural fallback textures so callers never receive null.
+
+const SPRITE_ROOT := "res://assets/sprites/"
+const ICON_ROOT := "res://assets/sprites/icons/"
+
+const HERO_SPECS: Dictionary = {
+	"kip": {
+		"path": SPRITE_ROOT + "kip_sheet.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#22DBFF"),
+		"accent": Color("#FFCB3B"),
+	},
+	"bramble": {
+		"path": SPRITE_ROOT + "bramble_sheet.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#DE2F3E"),
+		"accent": Color("#E6A93C"),
+	},
+	"vesper": {
+		"path": SPRITE_ROOT + "vesper_sheet.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#934FFF"),
+		"accent": Color("#F2E8FF"),
+	},
+	"volt": {
+		"path": SPRITE_ROOT + "volt_sheet.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#F5A623"),
+		"accent": Color("#1CE8D0"),
+	},
+}
+
+const ENEMY_SPECS: Dictionary = {
+	"shadow_bat": {
+		"path": SPRITE_ROOT + "shadow_bat.png",
+		"size": Vector2i(24, 24),
+		"color": Color("#7B3BC4"),
+		"accent": Color("#FF2E7E"),
+	},
+	"shield_slime": {
+		"path": SPRITE_ROOT + "shield_slime.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#36B8A6"),
+		"accent": Color("#22DBFF"),
+	},
+	"rune_totem": {
+		"path": SPRITE_ROOT + "rune_totem.png",
+		"size": Vector2i(28, 28),
+		"color": Color("#5F6B85"),
+		"accent": Color("#22DBFF"),
+	},
+	"lantern_eye": {
+		"path": SPRITE_ROOT + "lantern_eye.png",
+		"size": Vector2i(24, 24),
+		"color": Color("#E6A93C"),
+		"accent": Color("#FF2E7E"),
+	},
+	"puffer_shroom": {
+		"path": SPRITE_ROOT + "puffer_shroom.png",
+		"size": Vector2i(24, 24),
+		"color": Color("#D9233E"),
+		"accent": Color("#FFFFFF"),
+	},
+	"royal_slime": {
+		"path": SPRITE_ROOT + "royal_slime.png",
+		"size": Vector2i(44, 44),
+		"color": Color("#635EE8"),
+		"accent": Color("#FFCB3B"),
+	},
+	"crystal_warden": {
+		"path": SPRITE_ROOT + "crystal_warden.png",
+		"size": Vector2i(64, 64),
+		"color": Color("#546282"),
+		"accent": Color("#FFD54F"),
+	},
+}
+
+const ENEMY_ALIASES: Dictionary = {
+	"royal_slime_miniboss": "royal_slime",
+	"crystal_warden_boss": "crystal_warden",
+}
+
+const PICKUP_SPECS: Dictionary = {
+	"xp": {
+		"path": SPRITE_ROOT + "pickup_xp.png",
+		"size": Vector2i(12, 12),
+		"color": Color("#2EE69B"),
+		"accent": Color("#A3FFD6"),
+	},
+	"shard": {
+		"path": SPRITE_ROOT + "pickup_shard.png",
+		"size": Vector2i(12, 12),
+		"color": Color("#FFCB3B"),
+		"accent": Color("#FFF294"),
+	},
+	"fusion_core": {
+		"path": SPRITE_ROOT + "pickup_fusion_core.png",
+		"size": Vector2i(18, 18),
+		"color": Color("#FFD54F"),
+		"accent": Color("#22DBFF"),
+	},
+	"heal": {
+		"path": SPRITE_ROOT + "pickup_heal.png",
+		"size": Vector2i(14, 14),
+		"color": Color("#DE2F3E"),
+		"accent": Color("#FF7EB6"),
+	},
+}
+
+const PROJECTILE_SPECS: Dictionary = {
+	"rail_bolt": {
+		"path": SPRITE_ROOT + "proj_rail_bolt.png",
+		"size": Vector2i(24, 10),
+		"color": Color("#22DBFF"),
+		"accent": Color("#FFFFFF"),
+	},
+	"flak_pellet": {
+		"path": SPRITE_ROOT + "proj_flak_pellet.png",
+		"size": Vector2i(10, 10),
+		"color": Color("#FF9F29"),
+		"accent": Color("#FFF7B2"),
+	},
+	"spark_bolt": {
+		"path": SPRITE_ROOT + "proj_spark_bolt.png",
+		"size": Vector2i(14, 8),
+		"color": Color("#8CF7FF"),
+		"accent": Color("#FFCB3B"),
+	},
+	"enemy_orb": {
+		"path": SPRITE_ROOT + "proj_enemy_orb.png",
+		"size": Vector2i(12, 12),
+		"color": Color("#FF2E7E"),
+		"accent": Color("#FFFFFF"),
+	},
+	"enemy_needle": {
+		"path": SPRITE_ROOT + "proj_enemy_needle.png",
+		"size": Vector2i(18, 6),
+		"color": Color("#FF3B30"),
+		"accent": Color("#FFFFFF"),
+	},
+}
+
+const TILE_SPECS: Dictionary = {
+	"floor": {
+		"path": SPRITE_ROOT + "tile_floor.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#1A2033"),
+		"accent": Color("#222940"),
+	},
+	"wall": {
+		"path": SPRITE_ROOT + "tile_wall.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#3C4663"),
+		"accent": Color("#22DBFF"),
+	},
+	"bumper": {
+		"path": SPRITE_ROOT + "tile_bumper.png",
+		"size": Vector2i(28, 28),
+		"color": Color("#22DBFF"),
+		"accent": Color("#FFFFFF"),
+	},
+}
+
+const TRAIT_ICON_IDS: Array = [
+	# 8 Starter Traits
+	"wall_spark",
+	"shockwave_brake",
+	"cryo_wake",
+	"split_shot",
+	"phase_graze",
+	"kinetic_leech",
+	"overclock_capacitor",
+	"gravity_snare",
+	# 5 Apex Fusions
+	"prism_storm",
+	"shatter_nova",
+	"chrono_surge",
+	"singularity_pinball",
+	"seismic_resonance",
+]
+
+static var _tex_cache: Dictionary = {}
+static var _hero_frames_cache: Dictionary = {}
+static var _enemy_frames_cache: Dictionary = {}
+static var _fallback_cache: Dictionary = {}
+
+
+## Returns cached 4-pose SpriteFrames for a playable hero:
+## idle_focus ([0,1] 4fps), flight_dash ([2,3] 12fps), wall_squish ([4] 1fps), brake_fire ([5] 1fps).
+static func get_hero_frames(hero_id: String) -> SpriteFrames:
+	var key := hero_id.to_lower()
+	if not HERO_SPECS.has(key):
+		key = "kip"
+	if _hero_frames_cache.has(key):
+		return _hero_frames_cache[key] as SpriteFrames
+
+	var spec: Dictionary = HERO_SPECS[key]
+	var frame_size: Vector2i = spec["size"]
+	var sheet := _load_texture(spec["path"] as String)
+	if sheet == null:
+		sheet = _make_fallback_texture(frame_size, spec["color"] as Color, spec["accent"] as Color)
+
+	var frames := SpriteFrames.new()
+	_configure_anim(frames, "default", [_slice_frame(sheet, 0, frame_size), _slice_frame(sheet, 1, frame_size)], 4.0, true)
+	_configure_anim(frames, "idle_focus", [_slice_frame(sheet, 0, frame_size), _slice_frame(sheet, 1, frame_size)], 4.0, true)
+	_configure_anim(frames, "flight_dash", [_slice_frame(sheet, 2, frame_size), _slice_frame(sheet, 3, frame_size)], 12.0, true)
+	_configure_anim(frames, "wall_squish", [_slice_frame(sheet, 4, frame_size)], 1.0, false)
+	_configure_anim(frames, "brake_fire", [_slice_frame(sheet, 5, frame_size)], 1.0, false)
+
+	_hero_frames_cache[key] = frames
+	return frames
+
+
+## Returns a single hero frame Texture2D (useful for UI portraits & hero cards).
+static func get_hero_texture(hero_id: String, frame_index: int = 0) -> Texture2D:
+	var key := hero_id.to_lower()
+	if not HERO_SPECS.has(key):
+		key = "kip"
+	var spec: Dictionary = HERO_SPECS[key]
+	var frame_size: Vector2i = spec["size"]
+	var sheet := _load_texture(spec["path"] as String)
+	if sheet == null:
+		return _make_fallback_texture(frame_size, spec["color"] as Color, spec["accent"] as Color)
+	return _slice_frame(sheet, clampi(frame_index, 0, 5), frame_size)
+
+
+## Returns cached 2-frame SpriteFrames for an enemy/boss ("idle" [0,1] 5fps).
+static func get_enemy_frames(enemy_id: String) -> SpriteFrames:
+	var key := _resolve_enemy_key(enemy_id)
+	if _enemy_frames_cache.has(key):
+		return _enemy_frames_cache[key] as SpriteFrames
+
+	var spec: Dictionary = ENEMY_SPECS[key]
+	var frame_size: Vector2i = spec["size"]
+	var sheet := _load_texture(spec["path"] as String)
+	if sheet == null:
+		sheet = _make_fallback_texture(frame_size, spec["color"] as Color, spec["accent"] as Color)
+
+	var f0 := _slice_frame(sheet, 0, frame_size)
+	var f1 := _slice_frame(sheet, 1, frame_size)
+	var frames := SpriteFrames.new()
+	_configure_anim(frames, "default", [f0, f1], 5.0, true)
+	_configure_anim(frames, "idle", [f0, f1], 5.0, true)
+
+	_enemy_frames_cache[key] = frames
+	return frames
+
+
+## Returns frame 0 Texture2D for an enemy/boss.
+static func get_enemy_texture(enemy_id: String) -> Texture2D:
+	var key := _resolve_enemy_key(enemy_id)
+	var spec: Dictionary = ENEMY_SPECS[key]
+	var frame_size: Vector2i = spec["size"]
+	var sheet := _load_texture(spec["path"] as String)
+	if sheet == null:
+		return _make_fallback_texture(frame_size, spec["color"] as Color, spec["accent"] as Color)
+	return _slice_frame(sheet, 0, frame_size)
+
+
+## Returns pickup Texture2D for "xp", "shard", "fusion_core", or "heal".
+static func get_pickup_texture(kind: String) -> Texture2D:
+	var key := kind.to_lower()
+	if not PICKUP_SPECS.has(key):
+		key = "xp"
+	var spec: Dictionary = PICKUP_SPECS[key]
+	var tex := _load_texture(spec["path"] as String)
+	if tex != null:
+		return tex
+	return _make_fallback_texture(spec["size"] as Vector2i, spec["color"] as Color, spec["accent"] as Color)
+
+
+## Returns projectile Texture2D for "rail_bolt", "flak_pellet", "spark_bolt", "enemy_orb", "enemy_needle".
+static func get_projectile_texture(kind: String) -> Texture2D:
+	var key := kind.to_lower()
+	if not PROJECTILE_SPECS.has(key):
+		key = "rail_bolt"
+	var spec: Dictionary = PROJECTILE_SPECS[key]
+	var tex := _load_texture(spec["path"] as String)
+	if tex != null:
+		return tex
+	return _make_fallback_texture(spec["size"] as Vector2i, spec["color"] as Color, spec["accent"] as Color)
+
+
+## Returns arena tile Texture2D for "floor", "wall", or "bumper".
+static func get_tile_texture(kind: String) -> Texture2D:
+	var key := kind.to_lower()
+	if not TILE_SPECS.has(key):
+		key = "floor"
+	var spec: Dictionary = TILE_SPECS[key]
+	var tex := _load_texture(spec["path"] as String)
+	if tex != null:
+		return tex
+	return _make_fallback_texture(spec["size"] as Vector2i, spec["color"] as Color, spec["accent"] as Color)
+
+
+## Returns 24x24 pixel-art icon Texture2D for any of the 8 traits or 5 Apex Fusions.
+static func get_trait_icon(id: String) -> Texture2D:
+	var key := id.to_lower()
+	var path := ICON_ROOT + key + ".png"
+	var tex := _load_texture(path)
+	if tex != null:
+		return tex
+	var is_known := TRAIT_ICON_IDS.has(key)
+	var col := Color("#FFCB3B") if is_known else Color("#22DBFF")
+	return _make_fallback_texture(Vector2i(24, 24), col, Color("#FFFFFF"))
+
+
+## Clears cached textures/frames (handy for hot-reloading sprites during dev).
+static func clear_cache() -> void:
+	_tex_cache.clear()
+	_hero_frames_cache.clear()
+	_enemy_frames_cache.clear()
+	_fallback_cache.clear()
+
+
+# ==============================================================================
+# INTERNAL HELPERS
+# ==============================================================================
+
+static func _resolve_enemy_key(enemy_id: String) -> String:
+	var key := enemy_id.to_lower()
+	if ENEMY_ALIASES.has(key):
+		key = ENEMY_ALIASES[key] as String
+	if not ENEMY_SPECS.has(key):
+		key = "shadow_bat"
+	return key
+
+
+static func _load_texture(res_path: String) -> Texture2D:
+	if _tex_cache.has(res_path):
+		return _tex_cache[res_path] as Texture2D
+
+	var tex: Texture2D = null
+	if ResourceLoader.exists(res_path):
+		var loaded := ResourceLoader.load(res_path)
+		if loaded is Texture2D:
+			tex = loaded as Texture2D
+
+	# Fallback for unimported raw PNGs (e.g., fresh headless runs before .godot/imported exists)
+	if tex == null:
+		var abs_path := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_path):
+			var img := Image.new()
+			if img.load(abs_path) == OK:
+				tex = ImageTexture.create_from_image(img)
+
+	if tex != null:
+		_tex_cache[res_path] = tex
+	return tex
+
+
+static func _slice_frame(sheet: Texture2D, frame_index: int, frame_size: Vector2i) -> Texture2D:
+	if sheet == null:
+		return _make_fallback_texture(frame_size, Color("#22DBFF"), Color("#FFFFFF"))
+	var req_x := frame_index * frame_size.x
+	if sheet.get_width() >= req_x + frame_size.x and sheet.get_height() >= frame_size.y:
+		var atlas := AtlasTexture.new()
+		atlas.atlas = sheet
+		atlas.region = Rect2(req_x, 0, frame_size.x, frame_size.y)
+		atlas.filter_clip = true
+		return atlas
+	return sheet
+
+
+static func _configure_anim(
+	frames: SpriteFrames,
+	anim_name: String,
+	textures: Array,
+	fps: float,
+	loop: bool,
+) -> void:
+	if frames.has_animation(anim_name):
+		frames.clear(anim_name)
+	else:
+		frames.add_animation(anim_name)
+	frames.set_animation_speed(anim_name, fps)
+	frames.set_animation_loop(anim_name, loop)
+	for tex in textures:
+		if tex is Texture2D:
+			frames.add_frame(anim_name, tex as Texture2D)
+
+
+static func _make_fallback_texture(size: Vector2i, primary: Color, accent: Color) -> Texture2D:
+	var cache_key := "%dx%d_%s_%s" % [size.x, size.y, primary.to_html(), accent.to_html()]
+	if _fallback_cache.has(cache_key):
+		return _fallback_cache[cache_key] as Texture2D
+
+	var w := maxi(4, size.x)
+	var h := maxi(4, size.y)
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var outline := Color("#0B0D14")
+	var center := Vector2(w * 0.5, h * 0.5)
+	var rx := maxf(1.5, w * 0.42)
+	var ry := maxf(1.5, h * 0.42)
+
+	for y in range(h):
+		for x in range(w):
+			var dx := (x + 0.5 - center.x) / rx
+			var dy := (y + 0.5 - center.y) / ry
+			var d := dx * dx + dy * dy
+			if d <= 0.25:
+				img.set_pixel(x, y, accent)
+			elif d <= 0.85:
+				img.set_pixel(x, y, primary)
+			elif d <= 1.05:
+				img.set_pixel(x, y, outline)
+
+	var tex := ImageTexture.create_from_image(img)
+	_fallback_cache[cache_key] = tex
+	return tex

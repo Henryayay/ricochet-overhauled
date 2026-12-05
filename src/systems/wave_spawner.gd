@@ -1,0 +1,450 @@
+class_name WaveSpawner
+extends Node
+
+const TOTAL_SECTOR_WAVES := 10
+const BREATHER_DURATION := 1.2
+const VICTORY_DELAY := 1.35
+
+var current_wave: int = 0
+var total_waves: int = TOTAL_SECTOR_WAVES
+var is_endless: bool = false
+var is_wave_active: bool = false
+var active_enemies: Array[BaseEnemy] = []
+
+var _arena: Node = null
+var _entities_root: Node = null
+var _player: Node2D = null
+
+var _subwaves: Array[Dictionary] = []
+var _subwave_timer: float = 0.0
+var _awaiting_next_wave: bool = false
+var _breather_timer: float = 0.0
+var _awaiting_victory_end: bool = false
+var _victory_timer: float = 0.0
+
+
+func setup(arena: Node, entities_root: Node, player: Node) -> void:
+	_arena = arena
+	_entities_root = entities_root
+	if player is Node2D:
+		_player = player
+	reset()
+
+
+func reset() -> void:
+	clear_all_enemies_and_bullets()
+	current_wave = 0
+	is_endless = false
+	is_wave_active = false
+	_subwaves.clear()
+	_subwave_timer = 0.0
+	_awaiting_next_wave = false
+	_breather_timer = 0.0
+	_awaiting_victory_end = false
+	_victory_timer = 0.0
+
+
+func stop_spawning() -> void:
+	is_wave_active = false
+	_subwaves.clear()
+	_awaiting_next_wave = false
+	_awaiting_victory_end = false
+
+
+func start_wave(wave_num: int) -> void:
+	current_wave = maxi(wave_num, 1)
+	is_endless = true
+	is_wave_active = true
+	_awaiting_next_wave = false
+	_awaiting_victory_end = false
+	_subwaves.clear()
+	_subwave_timer = 0.0
+
+	RunManager.current_wave = current_wave
+	RunManager.is_endless = true
+
+	if _arena != null and _arena.has_method("clear_temp_bumpers") and (current_wave % 5 == 0):
+		_arena.call("clear_temp_bumpers")
+
+	RunManager.wave_started.emit(current_wave, 0, true)
+
+	var plan := _build_wave_plan(current_wave)
+	if not plan.is_empty():
+		var first: Dictionary = plan.pop_front()
+		_spawn_subwave(first)
+		_subwaves = plan
+		if not _subwaves.is_empty():
+			_subwave_timer = float(_subwaves[0].get("delay", 5.5))
+
+
+func skip_to_wave(wave_num: int) -> void:
+	clear_all_enemies_and_bullets()
+	if _arena != null and _arena.has_method("clear_temp_bumpers"):
+		_arena.call("clear_temp_bumpers")
+	RunManager.boss_hp_changed.emit("", 0.0, 1.0, false)
+	_subwaves.clear()
+	_awaiting_next_wave = false
+	_awaiting_victory_end = false
+	start_wave(wave_num)
+
+
+func clear_all_enemies_and_bullets() -> void:
+	active_enemies.clear()
+	var tree := get_tree()
+	if tree == null:
+		return
+	for e in tree.get_nodes_in_group("enemies"):
+		if is_instance_valid(e):
+			e.queue_free()
+	for b in tree.get_nodes_in_group("enemy_projectiles"):
+		if is_instance_valid(b):
+			b.queue_free()
+
+
+func vacuum_all_pickups() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	for p in tree.get_nodes_in_group("pickups"):
+		if is_instance_valid(p) and p.has_method("force_vacuum"):
+			p.call("force_vacuum")
+
+
+func spawn_fusion_core(pos: Vector2) -> Pickup:
+	var root := _entities_root if is_instance_valid(_entities_root) else get_parent()
+	if root == null:
+		return null
+	var clamped := pos
+	if _arena != null and _arena.has_method("clamp_point_inside_arena"):
+		clamped = _arena.call("clamp_point_inside_arena", pos, 26.0)
+	return Pickup.spawn_into(root, clamped, "fusion_core", 1.0)
+
+
+func _process(delta: float) -> void:
+	if not RunManager.is_run_active:
+		return
+
+	# Clean any freed references from active_enemies
+	for i in range(active_enemies.size() - 1, -1, -1):
+		if not is_instance_valid(active_enemies[i]):
+			active_enemies.remove_at(i)
+
+	# Post-Wave-10 dramatic victory delay before RunSummaryOverlay
+	if _awaiting_victory_end:
+		_victory_timer -= delta
+		if _victory_timer <= 0.0:
+			_awaiting_victory_end = false
+			RunManager.end_run(true)
+		return
+
+	# 1.2s breather between waves while pickups vacuum in
+	if _awaiting_next_wave:
+		_breather_timer -= delta
+		if _breather_timer <= 0.0:
+			_awaiting_next_wave = false
+			start_wave(current_wave + 1)
+		return
+
+	if not is_wave_active:
+		return
+
+	# Release queued sub-wave either on timer or early when arena is nearly clear!
+	if not _subwaves.is_empty():
+		_subwave_timer -= delta
+		var trigger_alive: int = int(_subwaves[0].get("trigger_at_alive", 2))
+		if _subwave_timer <= 0.0 or active_enemies.size() <= trigger_alive:
+			var next_sub: Dictionary = _subwaves.pop_front()
+			_spawn_subwave(next_sub)
+			if not _subwaves.is_empty():
+				_subwave_timer = float(_subwaves[0].get("delay", 5.5))
+		return
+
+	# Check wave clear once all subwaves are spawned and all enemies defeated
+	if active_enemies.is_empty() and _count_group_enemies() == 0:
+		_on_wave_cleared()
+
+
+func _count_group_enemies() -> int:
+	var tree := get_tree()
+	if tree == null:
+		return 0
+	var count := 0
+	for e in tree.get_nodes_in_group("enemies"):
+		if is_instance_valid(e) and not e.is_queued_for_deletion():
+			count += 1
+	return count
+
+
+func _on_wave_cleared() -> void:
+	is_wave_active = false
+	RunManager.wave_cleared.emit(current_wave)
+	vacuum_all_pickups()
+
+	# Clear lingering enemy bullets gently between waves
+	var tree := get_tree()
+	if tree != null:
+		for b in tree.get_nodes_in_group("enemy_projectiles"):
+			if is_instance_valid(b):
+				if b.has_method("destroy_bullet"):
+					b.call("destroy_bullet", true)
+				else:
+					b.queue_free()
+
+	# Award wave-clear Relic Shards so every single floor fuels permanent upgrades!
+	var clear_bonus := 6 + current_wave * 2
+	RunManager.add_run_shards(clear_bonus)
+
+	# Seamless endless descent: clearing a major Boss floor (W10, W20, W30...) heals & surges onward!
+	if current_wave % 10 == 0:
+		if is_instance_valid(_player) and _player.has_method("heal"):
+			_player.call("heal", 2)
+		if VFXManager != null and VFXManager.has_method("spawn_damage_number") and is_instance_valid(_player):
+			VFXManager.spawn_damage_number(_player.global_position + Vector2(0, -28), "DEPTH %d CLEARED! +2 HP" % current_wave, Color(1.0, 0.78, 0.28), true)
+
+	_awaiting_next_wave = true
+	_breather_timer = BREATHER_DURATION
+
+
+func _on_enemy_died(enemy: BaseEnemy, _world_pos: Vector2, _was_bank_kill: bool) -> void:
+	active_enemies.erase(enemy)
+
+
+func _build_wave_plan(wave: int) -> Array[Dictionary]:
+	match wave:
+		1:
+			# W1: Shadow Bats + 2 Shield-Slimes (teaches bank shots & swarmer slicing immediately!)
+			return [
+				{"entries": [{"type": "bat_v", "count": 4}, {"type": "shield_slime", "count": 2}]},
+				{"delay": 6.5, "trigger_at_alive": 1, "entries": [{"type": "bat_v", "count": 4}, {"type": "shield_slime", "count": 1}]},
+			]
+		2:
+			# W2: Shield-Slimes + Sleepy Rune Totem + Bats (introduces mid-room bumper bounces!)
+			return [
+				{"entries": [{"type": "rune_totem", "count": 1}, {"type": "shield_slime", "count": 2}, {"type": "bat_v", "count": 4}]},
+				{"delay": 6.8, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": 5}, {"type": "shield_slime", "count": 2}]},
+			]
+		3:
+			# W3: Lantern-Eyes + Shield-Slimes + Puffer-Shroom (introduces dodging & no-ram hazard!)
+			return [
+				{"entries": [{"type": "lantern_eye", "count": 2}, {"type": "shield_slime", "count": 2}, {"type": "puffer_shroom", "count": 1}]},
+				{"delay": 6.8, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": 5}, {"type": "puffer_shroom", "count": 1}, {"type": "lantern_eye", "count": 1}]},
+			]
+		4:
+			# W4: Spicy crossfire mix — first skill-check pressure!
+			return [
+				{"entries": [{"type": "shield_slime", "count": 2}, {"type": "rune_totem", "count": 1}, {"type": "lantern_eye", "count": 2}, {"type": "puffer_shroom", "count": 1}]},
+				{"delay": 7.0, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": 6}, {"type": "shield_slime", "count": 2}, {"type": "puffer_shroom", "count": 2}, {"type": "lantern_eye", "count": 1}]},
+			]
+		5:
+			# W5: Giant Royal Shield-Slime Mini-Boss + escorts (GUARANTEED Fusion Core + Grimoire!)
+			return [
+				{"entries": [{"type": "royal_slime", "count": 1}, {"type": "bat_v", "count": 2}]},
+			]
+		6:
+			# W6: Layered shield + sniper + totem combos
+			return [
+				{"entries": [{"type": "rune_totem", "count": 2}, {"type": "shield_slime", "count": 3}, {"type": "lantern_eye", "count": 2}]},
+				{"delay": 7.2, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": 6}, {"type": "puffer_shroom", "count": 2}, {"type": "lantern_eye", "count": 2}, {"type": "shield_slime", "count": 1}]},
+			]
+		7:
+			# W7: Precision ricochet gauntlet
+			return [
+				{"entries": [{"type": "shield_slime", "count": 3}, {"type": "puffer_shroom", "count": 2}, {"type": "lantern_eye", "count": 2}, {"type": "rune_totem", "count": 1}]},
+				{"delay": 7.2, "trigger_at_alive": 3, "entries": [{"type": "bat_v", "count": 8}, {"type": "shield_slime", "count": 2}, {"type": "lantern_eye", "count": 2}, {"type": "rune_totem", "count": 1}]},
+			]
+		8:
+			# W8: Power-fantasy swarm surge + Bonus Fusion Core Elite!
+			return [
+				{"entries": [{"type": "bat_v", "count": 10}, {"type": "rune_totem", "count": 2}, {"type": "elite_shield_slime", "count": 1}]},
+				{"delay": 6.5, "trigger_at_alive": 3, "entries": [{"type": "bat_v", "count": 8}, {"type": "lantern_eye", "count": 2}, {"type": "puffer_shroom", "count": 2}, {"type": "shield_slime", "count": 2}]},
+			]
+		9:
+			# W9: Exhilarating high-density pre-boss crescendo!
+			return [
+				{"entries": [{"type": "bat_v", "count": 10}, {"type": "shield_slime", "count": 3}, {"type": "rune_totem", "count": 2}, {"type": "lantern_eye", "count": 2}, {"type": "puffer_shroom", "count": 2}]},
+				{"delay": 6.5, "trigger_at_alive": 4, "entries": [{"type": "bat_v", "count": 12}, {"type": "lantern_eye", "count": 3}, {"type": "puffer_shroom", "count": 2}, {"type": "shield_slime", "count": 2}]},
+			]
+		10:
+			# W10: Sector Boss — The Runic Crystal Warden!
+			return [
+				{"entries": [{"type": "crystal_warden", "count": 1}]},
+			]
+		_:
+			return _build_endless_wave_plan(wave)
+
+
+func _build_endless_wave_plan(wave: int) -> Array[Dictionary]:
+	var depth := wave - total_waves # 1, 2, 3...
+	# Every 10th wave (20, 30...): Endless Crystal Warden Boss!
+	if wave % 10 == 0:
+		return [
+			{"entries": [{"type": "crystal_warden", "count": 1}, {"type": "bat_v", "count": 4}]},
+		]
+	# Every 5th wave (15, 25...): Endless Royal Shield-Slime Mini-Boss + heavy escorts (drops Fusion Core!)
+	if wave % 5 == 0:
+		return [
+			{"entries": [{"type": "royal_slime", "count": 1}, {"type": "rune_totem", "count": 1}, {"type": "lantern_eye", "count": 2}]},
+			{"delay": 7.5, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": mini(6 + depth, 14)}, {"type": "puffer_shroom", "count": 2}]},
+		]
+
+	var bat_count := mini(8 + depth * 2, 16)
+	var slime_count := mini(2 + int(floorf(float(depth) * 0.5)), 5)
+	var totem_count := mini(1 + int(floorf(float(depth) / 3.0)), 3)
+	var sniper_count := mini(2 + int(floorf(float(depth) / 3.0)), 4)
+	var shroom_count := mini(1 + int(floorf(float(depth) * 0.5)), 4)
+
+	var sub_a_entries: Array = [
+		{"type": "bat_v", "count": bat_count},
+		{"type": "shield_slime", "count": slime_count},
+		{"type": "rune_totem", "count": totem_count},
+	]
+	if depth % 3 == 0:
+		sub_a_entries.append({"type": "elite_shield_slime", "count": 1})
+
+	var sub_b_entries: Array = [
+		{"type": "bat_v", "count": maxi(6, bat_count - 2)},
+		{"type": "lantern_eye", "count": sniper_count},
+		{"type": "puffer_shroom", "count": shroom_count},
+		{"type": "shield_slime", "count": maxi(2, slime_count - 1)},
+	]
+
+	return [
+		{"entries": sub_a_entries},
+		{"delay": 6.2, "trigger_at_alive": 4, "entries": sub_b_entries},
+	]
+
+
+func _spawn_subwave(subwave: Dictionary) -> void:
+	var entries: Array = subwave.get("entries", [])
+	for entry in entries:
+		var etype: String = str(entry.get("type", "shadow_bat"))
+		var count: int = int(entry.get("count", 1))
+		if etype == "bat_v":
+			_spawn_bat_v_formation(count)
+		else:
+			for i in range(count):
+				_spawn_single_enemy(etype, i, count)
+
+
+func _spawn_bat_v_formation(count: int) -> void:
+	var root := _entities_root if is_instance_valid(_entities_root) else get_parent()
+	if root == null:
+		return
+
+	var player_pos := _player.global_position if is_instance_valid(_player) else Vector2(180.0, 490.0)
+	var apex_x := 180.0 + randf_range(-42.0, 42.0)
+	var apex_y := 118.0 if player_pos.y > 260.0 else 510.0
+	var dive_sign := 1.0 if apex_y < 300.0 else -1.0
+
+	for i in range(count):
+		var rank := int(floorf(float(i + 1) * 0.5))
+		var side := -1.0 if (i % 2 == 1) else 1.0
+		if i == 0:
+			side = 0.0
+		var pos := Vector2(
+			apex_x + side * float(rank) * 26.0,
+			apex_y - dive_sign * float(rank) * 18.0
+		)
+		if _arena != null and _arena.has_method("clamp_point_inside_arena"):
+			pos = _arena.call("clamp_point_inside_arena", pos, 24.0)
+		else:
+			pos = pos.clamp(Vector2(42.0, 74.0), Vector2(318.0, 588.0))
+
+		var bat := ShadowBat.new()
+		bat.setup_context(_arena, root, _player, current_wave)
+		bat.global_position = pos
+		bat.dive_dir = Vector2(side * 0.14, dive_sign).normalized()
+		bat.weave_phase = float(i) * 0.85
+		root.add_child(bat)
+		_register_enemy(bat)
+
+
+func _spawn_single_enemy(etype: String, index: int, total: int) -> BaseEnemy:
+	var root := _entities_root if is_instance_valid(_entities_root) else get_parent()
+	if root == null:
+		return null
+
+	var enemy: BaseEnemy = null
+	var spawn_pos := _get_safe_spawn_for(etype, index, total)
+
+	match etype:
+		"shadow_bat":
+			enemy = ShadowBat.new()
+		"shield_slime":
+			enemy = ShieldSlime.new()
+		"elite_shield_slime":
+			enemy = ShieldSlime.new()
+		"rune_totem":
+			enemy = RuneTotem.new()
+		"lantern_eye":
+			enemy = LanternEye.new()
+		"puffer_shroom":
+			enemy = PufferShroom.new()
+		"royal_slime":
+			enemy = RoyalSlimeMiniboss.new()
+		"crystal_warden":
+			enemy = CrystalWardenBoss.new()
+		_:
+			enemy = ShadowBat.new()
+
+	enemy.setup_context(_arena, root, _player, current_wave)
+	enemy.global_position = spawn_pos
+	root.add_child(enemy)
+
+	if etype == "elite_shield_slime":
+		enemy.make_elite()
+
+	_register_enemy(enemy)
+	return enemy
+
+
+func _register_enemy(enemy: BaseEnemy) -> void:
+	if enemy == null:
+		return
+	active_enemies.append(enemy)
+	if not enemy.enemy_died.is_connected(_on_enemy_died):
+		enemy.enemy_died.connect(_on_enemy_died)
+
+
+func _get_safe_spawn_for(etype: String, index: int, total: int) -> Vector2:
+	var player_pos := _player.global_position if is_instance_valid(_player) else Vector2(180.0, 490.0)
+
+	# Bosses always enter with dramatic centered positioning away from player
+	if etype == "crystal_warden" or etype == "royal_slime":
+		var boss_y := 162.0 if player_pos.y > 290.0 else 470.0
+		var pos := Vector2(180.0, boss_y)
+		if _arena != null and _arena.has_method("clamp_point_inside_arena"):
+			return _arena.call("clamp_point_inside_arena", pos, 44.0)
+		return pos
+
+	# Lantern-Eyes love corners / upper flanks
+	if etype == "lantern_eye":
+		var flanks: Array[Vector2] = [
+			Vector2(58.0, 96.0),
+			Vector2(302.0, 96.0),
+			Vector2(58.0, 224.0),
+			Vector2(302.0, 224.0),
+		]
+		var pick := flanks[index % flanks.size()]
+		if pick.distance_to(player_pos) >= 115.0:
+			return pick
+
+	# Rune Totems spawn comfortably in mid-arena bounce lanes
+	if etype == "rune_totem":
+		var lane_x := 112.0 if (index % 2 == 0) else 248.0
+		if total == 1:
+			lane_x = 180.0
+		var lane_y := 250.0 if player_pos.y > 320.0 else 390.0
+		var cand := Vector2(lane_x + randf_range(-20.0, 20.0), lane_y + randf_range(-28.0, 28.0))
+		if cand.distance_to(player_pos) >= 110.0:
+			return cand
+
+	if _arena != null and _arena.has_method("get_safe_spawn_point"):
+		return _arena.call("get_safe_spawn_point", 125.0, player_pos)
+
+	# Clean fallback if arena lacks helper
+	for _attempt in range(20):
+		var cand := Vector2(randf_range(50.0, 310.0), randf_range(84.0, 560.0))
+		if cand.distance_to(player_pos) >= 120.0:
+			return cand
+	return Vector2(180.0, 140.0)

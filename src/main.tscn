@@ -1,0 +1,69 @@
+[gd_scene format=3 uid="uid://dnrgra6eto3k2"]
+
+[ext_resource type="Script" uid="uid://cxcg6lc4rkkeo" path="res://src/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://src/arenas/sector1_dungeon.tscn" id="2_arena"]
+[ext_resource type="PackedScene" path="res://src/entities/player/player.tscn" id="3_player"]
+[ext_resource type="Script" uid="uid://8lfynq5alpdo" path="res://src/systems/wave_spawner.gd" id="4_waves"]
+[ext_resource type="Script" uid="uid://c80x0gb4k7y3a" path="res://src/systems/trait_engine.gd" id="5_traits"]
+[ext_resource type="Shader" uid="uid://cjo66w37846lm" path="res://src/vfx/focus_vignette.gdshader" id="6_vignette"]
+[ext_resource type="Script" uid="uid://8dtuvq5754mm" path="res://src/ui/combat_hud.gd" id="7_hud"]
+[ext_resource type="Script" uid="uid://monhhp87piji" path="res://src/ui/draft_overlay.gd" id="8_draft"]
+[ext_resource type="Script" uid="uid://bpgdr2drfgu6r" path="res://src/ui/title_overlay.gd" id="9_title"]
+[ext_resource type="Script" uid="uid://cw3ct0j2wwpuo" path="res://src/ui/run_summary_overlay.gd" id="10_summary"]
+[ext_resource type="Script" uid="uid://borlkd60fd86c" path="res://src/ui/playtest_debug_panel.gd" id="11_debug"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_vignette"]
+shader = ExtResource("6_vignette")
+shader_parameter/intensity = 0.0
+shader_parameter/tint_color = Color(0.06, 0.2, 0.42, 0.62)
+
+[node name="Main" type="Node2D" unique_id=1141935461]
+script = ExtResource("1_main")
+
+[node name="Camera2D" type="Camera2D" parent="." unique_id=675984239]
+position = Vector2(180, 320)
+
+[node name="Sector1Dungeon" parent="." unique_id=817212264 instance=ExtResource("2_arena")]
+
+[node name="Entities" type="Node2D" parent="." unique_id=1371715193]
+
+[node name="Player" parent="." unique_id=641630106 instance=ExtResource("3_player")]
+position = Vector2(180, 490)
+
+[node name="WaveSpawner" type="Node" parent="." unique_id=96261424]
+script = ExtResource("4_waves")
+
+[node name="TraitEngine" type="Node" parent="." unique_id=1033030554]
+script = ExtResource("5_traits")
+
+[node name="FocusVignetteLayer" type="CanvasLayer" parent="." unique_id=2013235876]
+layer = 5
+
+[node name="FocusVignetteRect" type="ColorRect" parent="FocusVignetteLayer" unique_id=283945391]
+material = SubResource("ShaderMaterial_vignette")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="CombatHUD" type="CanvasLayer" parent="." unique_id=1992460347]
+layer = 10
+script = ExtResource("7_hud")
+
+[node name="DraftOverlay" type="CanvasLayer" parent="." unique_id=1838233366]
+layer = 25
+script = ExtResource("8_draft")
+
+[node name="RunSummaryOverlay" type="CanvasLayer" parent="." unique_id=896383276]
+layer = 30
+script = ExtResource("10_summary")
+
+[node name="TitleOverlay" type="CanvasLayer" parent="." unique_id=1306066956]
+layer = 35
+script = ExtResource("9_title")
+
+[node name="PlaytestDebugPanel" type="CanvasLayer" parent="." unique_id=415365114]
+layer = 40
+script = ExtResource("11_debug")
