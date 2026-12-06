@@ -1,0 +1,11 @@
+# Godot 4+ build & local cache artifacts
+.godot/
+build/
+export/
+*.translation
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
