@@ -53,6 +53,18 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, 24.0, 0.0, TAU, 32, Color(1.0, 0.90, 0.35, 0.85 * ov_pulse), 2.5)
 		draw_circle(Vector2.ZERO, 22.0, Color(1.0, 0.88, 0.30, 0.14 * ov_pulse))
 
+	# 2b. Vael Shadow Phase phantom ghost aura (passes cleanly through enemy bullets!)
+	var is_shadow_phase := player.has_method("is_shadow_phasing") and bool(player.call("is_shadow_phasing"))
+	if is_shadow_phase:
+		var sp_pulse := 0.65 + 0.35 * sin(_pulse_time * 18.0)
+		draw_circle(Vector2.ZERO, 19.0, Color(0.24, 0.94, 1.0, 0.15 * sp_pulse))
+		var spin := _pulse_time * 5.5
+		draw_arc(Vector2.ZERO, 18.5, spin, spin + 2.0, 18, Color(0.36, 0.96, 1.0, 0.86 * sp_pulse), 2.0)
+		draw_arc(Vector2.ZERO, 18.5, spin + PI, spin + PI + 2.0, 18, Color(0.75, 1.0, 1.0, 0.78 * sp_pulse), 1.6)
+		if speed > 20.0:
+			var ghost_off := -vel.normalized() * 6.5
+			draw_circle(ghost_off, 10.5, Color(0.28, 0.92, 1.0, 0.18 * sp_pulse))
+
 	# 3. Orbiting Charge Chevron Pips (3 or 4 tiers)
 	var pip_radius := 21.0
 	for i in range(max_tier):
@@ -73,10 +85,13 @@ func _draw() -> void:
 		var ring_r := 15.5 + sin(_pulse_time * 22.0) * 1.5
 		draw_arc(Vector2.ZERO, ring_r, 0.0, TAU, 24, Color(c_col.r, c_col.g, c_col.b, 0.55), 1.6)
 
-	# 3b. Torin ("bramble") Double-Barrel Brass Shotgun Shell Pips beneath hero
-	if str(player.get("hero_id")) == "bramble":
-		var shots_left: int = int(player.get("torin_shots_left"))
+	# 3b. Launch-gated Hero Ammo Pips beneath hero (1 cyan bolt for Vael, 2 brass shells for Torin)
+	var hero_id_str := str(player.get("hero_id"))
+	var shots_left: int = int(player.get("launch_shots_left")) if player.get("launch_shots_left") != null else int(player.get("torin_shots_left"))
+	if hero_id_str == "bramble":
 		_draw_torin_shells(shots_left)
+	else:
+		_draw_vael_bolt_pip(shots_left, speed > 25.0)
 
 	# 4. Circular Focus Ring Arc (flashes red < 25%!)
 	if is_focus or focus_ratio < 0.99:
@@ -172,6 +187,29 @@ func _draw_torin_shells(shots_left: int) -> void:
 			draw_rect(Rect2(sx, sy, shell_w, shell_h), frame_col)
 			draw_rect(Rect2(sx + 1.0, sy + 1.0, shell_w - 2.0, shell_h - 3.0), Color(0.06, 0.06, 0.08, 0.94))
 			draw_rect(Rect2(sx, sy + 6.0, shell_w, 1.0), Color(0.36, 0.28, 0.18, 0.88))
+
+
+func _draw_vael_bolt_pip(shots_left: int, is_moving: bool) -> void:
+	var cy := 23.0
+	var center := Vector2(0.0, cy)
+	var glow_pulse := 0.5 + 0.5 * sin(_pulse_time * 9.0)
+	if shots_left > 0:
+		# Crisp glowing steel-cyan rail-bolt diamond pip
+		draw_circle(center, 6.2, Color(0.24, 0.92, 1.0, 0.22 + 0.12 * glow_pulse))
+		_draw_diamond(center, 4.6, Color(0.05, 0.06, 0.10, 0.95), 0.0)
+		_draw_diamond(center, 3.6, Color(0.30, 0.94, 1.0, 1.0), 0.0)
+		_draw_diamond(center, 1.8, Color(0.92, 0.99, 1.0, 1.0), 0.0)
+		# Tiny side fletching ticks
+		draw_line(center + Vector2(-6.0, 0.0), center + Vector2(-4.0, 0.0), Color(0.45, 0.96, 1.0, 0.88), 1.2)
+		draw_line(center + Vector2(4.0, 0.0), center + Vector2(6.0, 0.0), Color(0.45, 0.96, 1.0, 0.88), 1.2)
+	else:
+		# Dimmed spent bolt socket (subtle pulse if moving so Vael knows to drag again)
+		var rim_col := Color(0.32, 0.38, 0.48, 0.82)
+		if is_moving:
+			rim_col = rim_col.lerp(Color(0.35, 0.85, 0.98, 0.90), glow_pulse * 0.40)
+		_draw_diamond(center, 4.2, Color(0.05, 0.06, 0.09, 0.88), 0.0)
+		_draw_diamond(center, 3.1, rim_col, 0.0)
+		_draw_diamond(center, 1.7, Color(0.07, 0.08, 0.12, 0.94), 0.0)
 
 
 func _draw_dashed_line(a: Vector2, b: Vector2, col: Color, dash_len: float, gap_len: float, width: float) -> void:

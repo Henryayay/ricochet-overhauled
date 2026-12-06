@@ -26,8 +26,8 @@ func _configure_stats() -> void:
 	var endless_extra := float(maxi(0, wave_number - 5)) * 125.0
 	max_hp = 720.0 + endless_extra
 	move_speed = 42.0
-	xp_value = 125.0
-	shard_value = 48
+	xp_value = 105.0
+	shard_value = 20
 	contact_damage = 1
 	knockback_resistance = 0.82
 	rear_crit_multiplier = 2.0
@@ -97,7 +97,7 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 						if VFXManager.has_method("spawn_shockwave_ring"):
 							VFXManager.spawn_shockwave_ring(global_position, 68.0, Color(1.0, 0.25, 0.52), 0.26, 0.0, false)
 				_state = BossState.RECOVER
-				_state_timer = 0.75
+				_state_timer = 0.75 * get_depth_cadence_multiplier()
 
 		BossState.RING_CHARGE:
 			velocity = velocity.move_toward(Vector2.ZERO, 200.0 * delta)
@@ -108,7 +108,7 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 					# Enraged second staggered ring below 50% HP
 					_fire_orb_ring(6, ORB_SPEED * 0.78, PI / 6.0)
 				_state = BossState.RECOVER
-				_state_timer = 0.7
+				_state_timer = 0.7 * get_depth_cadence_multiplier()
 
 		BossState.SUMMON_CHARGE:
 			velocity = velocity.move_toward(Vector2.ZERO, 200.0 * delta)
@@ -116,14 +116,14 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 			if _state_timer <= 0.0:
 				_summon_shadow_bats(2)
 				_state = BossState.RECOVER
-				_state_timer = 0.65
+				_state_timer = 0.65 * get_depth_cadence_multiplier()
 
 		BossState.RECOVER:
 			velocity = velocity.move_toward(Vector2.ZERO, 260.0 * delta)
 			_state_timer -= delta
 			if _state_timer <= 0.0:
 				_state = BossState.MARCH
-				_state_timer = 1.55 if hp > max_hp * 0.5 else 1.2
+				_state_timer = (1.55 if hp > max_hp * 0.5 else 1.2) * get_depth_cadence_multiplier()
 
 
 func _pick_next_attack(player: Node2D) -> void:

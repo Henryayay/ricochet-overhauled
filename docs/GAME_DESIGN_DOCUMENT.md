@@ -44,18 +44,18 @@ flowchart TD
 
     subgraph Meso["Meso-Loop (5 to 8 Min 10-Wave Sprint)"]
         W1["Waves 1-4: Bank Mastery & Skill Check"] --> W5["Wave 5: Royal Slime Mini-Boss (Fusion Core Drop)"]
-        W5 --> FUSE["Slot-Freeing Apex Fusion & Draft Spikes"]
+        W5 --> FUSE["Dual-Track Drafts, Lv.3 Evolutions & Apex Hybrids"]
         FUSE --> W8["Waves 6-9: Screen-Clearing Synergy Surge"]
         W8 --> W10["Wave 10: Runic Crystal Warden Boss"]
         W10 --> ENDLESS["Optional: Descend Deeper (Wave 11+ Abyss)"]
     end
 
-    subgraph Macro["Macro-Loop (Cozy Guild Camp Meta)"]
-        LOOT["Collect Relic Shards & Ancient Grimoires"] --> HUB["Cozy Guild Camp Upgrades"]
-        HUB --> TALENT["Relic Shards: Vertical Talents (Hard Cap Lv.5)"]
-        HUB --> UNLOCK["Grimoires: Heroes, Sectors, Reroll/Banish, Fusions"]
-        TALENT --> DEPLOY["Deploy Next Run"]
-        UNLOCK --> DEPLOY
+    subgraph Macro["Macro-Loop (Crypt Sanctuary 4x4 Merge Grid)"]
+        LOOT["Collect Relic Shards & Blueprints"] --> HUB["Crypt Sanctuary 4x4 Grid"]
+        HUB --> BUILD["Relic Shards: Build Tier-1 Forge, Spire, Chapel, Hall, Vault"]
+        HUB --> MERGE["Blueprints: Merge Identical Twins (T1 to T5)"]
+        BUILD --> DEPLOY["Deploy Next Run"]
+        MERGE --> DEPLOY
     end
 
     Micro --> Meso
@@ -106,15 +106,15 @@ stateDiagram-v2
 
 ### 2.4 Kinetic Charge Tier Escalation
 
-Every wall or elastic bumper bounce increments `charge_tier` up to `RunManager.get_max_charge_tier()` (default `3`, unlocked to `4` via **Overcharge Rune**). Bouncing also triggers micro hit-stop, a `50ms` `wall_squish` animation pose, wall-rim glow flash, and an ascending pentatonic chime.
+Every wall or elastic bumper bounce increments `charge_tier` up to `RunManager.get_max_charge_tier()` (default `3`, unlocked to `4` via the **Crimson Sovereign** Tier-2 Apex Hybrid). Bouncing also triggers micro hit-stop, a `50ms` `wall_squish` animation pose, wall-rim glow flash, and an ascending pentatonic chime.
 
 | Charge Tier | Bounces Required | Damage Multiplier | Diegetic Visuals | Hit-Stop | Audio Pitch (Pentatonic) |
 | :--- | :---: | :---: | :--- | :---: | :--- |
 | **Tier 0 (Cold)** | `0` | `1.0×` (Ram only / baseline) | Subtle motion ribbon, 0 orbiting pips | — | Launch whoosh |
 | **Tier 1 (Primed)** | `1` | `1.0×` (Signature Weapon active) | Crisp hero-colored ribbon, **1** glowing chevron pip | `12 ms` | `1.000×` (Root) |
-| **Tier 2 (Charged)** | `2` | `1.75×` (Upgraded shot form) | Bright thick ribbon + spark flecks, **2** pips | `18 ms` | `1.122×` (Major 2nd) |
-| **Tier 3 (MAX)** | `3` | `3.0×` (Apex weapon behavior) | Crackling high-bloom plasma trail, **3** pips | `28 ms` | `1.335×` (Perfect 4th) + harmonic chime |
-| **Tier 4 (OVERDRIVE)** | `4` *(Overcharge Rune)* | `4.5×` (Supernova burst) | Prismatic gold-lightning wake, **4** orbiting pips | `34 ms` | `1.498×` (Perfect 5th) + resonant chord |
+| **Tier 2 (Charged)** | `2` | `1.45×` (Upgraded shot form) | Bright thick ribbon + spark flecks, **2** pips | `18 ms` | `1.122×` (Major 2nd) |
+| **Tier 3 (MAX)** | `3` | `2.10×` (Apex weapon behavior) | Crackling high-bloom plasma trail, **3** pips | `28 ms` | `1.335×` (Perfect 4th) + harmonic chime |
+| **Tier 4 (OVERDRIVE)** | `4` *(Crimson Sovereign)* | `2.85×` (Supernova burst) | Prismatic gold-lightning wake, **4** orbiting pips | `34 ms` | `1.498×` (Perfect 5th) + resonant chord |
 
 ---
 
@@ -149,7 +149,7 @@ The visual tone pairs **detailed anime pixel art** (1px `#0B0D14` dark ink outli
 | Sector | Layout & Playable Bounds | Arena Mechanic | Strategic Identity |
 | :--- | :--- | :--- | :--- |
 | **Sector 1: Mossy Rune Pit** *(Playable Prototype)* | `ARENA_RECT = Rect2(16, 44, 328, 580)` with **`CHAMFER_SIZE = 34.0`** 45° beveled stone corners | Clean chamfered walls eliminate dead 90° corner traps; glowing cyan impact-rim pulses highlight wall bounces; Boss spawns temporary side bumpers. | Purest skill expression for learning deterministic bank angles, rear-shield crits, and charge timing. |
-| **Sector 2: Clockwork Pinball Crypt** *(Phase 2)* | Brass-tiled portrait vault with 2–3 fixed octagonal elastic rune bumpers + periodic side wall wind vents | Fixed central bumpers multiply mid-room Tier-3 chains; rhythmic telegraphed wind jets gently curve mid-flight arcs. | High-tempo pinball chaos rewarding Bramble recoil bounces and Frost Wake area denial. |
+| **Sector 2: Clockwork Pinball Crypt** *(Phase 2)* | Brass-tiled portrait vault with 2–3 fixed octagonal elastic rune bumpers + periodic side wall wind vents | Fixed central bumpers multiply mid-room Tier-3 chains; rhythmic telegraphed wind jets gently curve mid-flight arcs. | High-tempo pinball chaos rewarding Bramble recoil bounces and Rime Shard area control. |
 | **Sector 3: Arcane Prism Sanctum** *(Phase 2)* | Obsidian-and-amethyst sanctuary with toggling horizontal/diagonal prism beams + central gravity well | Toggling crystal beams alternate between solid reflective walls and permeable phase glass; pulsing gravity wells bend hero & projectile arcs. | Advanced geometric sandbox tailored for Vesper double-banks and Volt tether traps. |
 
 ### 4.2 Cute Fantasy Dungeon Bestiary (5 Core Archetypes)
@@ -177,61 +177,89 @@ An imposing yet oddly cute ancient stone-and-gold rune golem wielding **twin Bas
 
 - **Phase 1 (100% – 50% HP — Bastion Stance):**
   - Calls the arena (`spawn_temp_bumper`) to materialize glowing elastic **Rune Bumpers** along the left and right walls—explicitly carving natural bank-shot alleys behind its twin Bastion shields!
-  - Alternates **sweeping spiral magenta bullet curtains** (tuned for Focus Ring weaves and *Blink Graze* triggers) with a **telegraphed wide center vertical laser** that pushes the player out toward the side bumpers to supercharge a Tier 3/4 counter-bank.
+  - Alternates **sweeping spiral magenta bullet curtains** (tuned for Focus Ring weaves and *Tempo Surge* graze triggers) with a **telegraphed wide center vertical laser** that pushes the player out toward the side bumpers to supercharge a Tier 3/4 counter-bank.
 - **Phase 2 (50% – 0% HP — Shattered Core / Enraged):**
   - Dramatic hit-stop + golden shatter burst fractures one Bastion plate, permanently narrowing its front shield arc (`shield_arc_dot = 0.65`) while increasing rotation speed.
   - Summons waves of 3 Shadow Bats alongside crisscrossing red telegraph lasers, then launches a heavy charge slam culminating in a glowing **`2.5s` Overheat Stun Window** (`shield_cracked_timer = 2.5`) where a Tier 3/4 Brake & Fire vaporizes massive chunks of its HP bar!
 - **Victory Reward:** Drops **2 Ancient Grimoires**, Relic Shard jackpot, and opens the post-Boss decision banner: **`DESCEND DEEPER (ABYSS)`** (continue into Wave 11+ endless scaling with your broken build!) or **`PLAY AGAIN` / `CHANGE HERO`**.
 
-### 4.4 Curated 10-Wave Sprint Progression (5–8 Minutes)
+### 4.4 Dynamic Floor Progression & Lean Combat Randomiser
 
-| Wave | Curated Roster | Design Purpose & Pacing Beat |
+| Floor | Roster / Generator | Design Purpose & Pacing Beat |
 | :---: | :--- | :--- |
-| **1** | Shadow Bats + 2 Shield-Slimes | Teaches high-speed bat slicing & instant wall-bank rear crits within the first 15 seconds. |
-| **2** | Shield-Slimes + Sleepy Rune Totem + Bats | Introduces mid-arena mobile charge bumpers and 4-way magenta orb weaving. |
-| **3** | Cyclops Lantern-Eyes + Shield-Slimes + Puffer-Shroom | Introduces corner snipers (laser telegraphs) and the non-rammable spiky mushroom rule. |
-| **4** | Crossfire Mix (Slimes + Lantern-Eyes + Shrooms + Totem) | **First Skill-Solvable Wall:** tight geometry pressure that rewards crisp banking, Focus dodging, and Level 2–3 Trait synergy—fair on Run 1 with zero meta upgrades. |
-| **5** | **Giant Royal Shield-Slime Mini-Boss** + Bat Escorts | Mid-run climax! Guarantees a **Fusion Core** drop (+1 Grimoire) to ignite your first Apex Fusion. |
-| **6–7** | Layered Shield + Sniper + Totem + Shroom Squads | Escalates geometric puzzle density; players test their freshly forged Apex Fusion against tougher mixed packs. |
-| **8–9** | High-Density Power-Fantasy Swarm Surges (+ Wave 8 Elite **Fusion Core**) | **Exhilarating Payoff Window!** Dual-Fusion or high-rank Trait builds chain lightning, frost detonations, and vortex blasts across packed waves. |
-| **10** | Arena Clears → **The Runic Crystal Warden Boss** | 45–65 second two-phase showcase testing wall-bumper banking, Focus dodging, and Overheat Stun burst execution. |
-| **11+** | **Descend Deeper (Optional Endless Abyss)** | Procedural escalating mixed surges + periodic mini-bosses for players who want to push a godlike build to its absolute limit. |
+| **1** | Warm-Up (`Classic Crypt`): Shadow Bats + Shield-Slimes | Clean skill onboarding: wall-bank geometry & bat slicing without hazards or snipers. |
+| **2–4** | Bag-Shuffled **Layouts** + **Budget Wave Themes** | Non-boss floors rotate carved stone bumper presets (*Twin Pillars*, *Diamond Vault*, *Ricochet Funnel*, *Cross Bastion*, *Prism Triad*) and tier-locked themes (*Swarm Tide*, *Phalanx March*, *Crossfire Gallery* [F3+], *Minefield Crypt* [F3+], *Elite Vanguard* [F4+]). Elites drop `15%` Fusion Cores (non-guaranteed). |
+| **5** | **Dread Ironlord (`royal_slime`)** + Escorts (`Classic Crypt`) | Mid-run skill check! Guarantees **1 Fusion Core** & **1–2 Blueprints**. Fresh saves typically need **3–5 runs** (T2 town) to clear reliably. |
+| **6–9** | Shuffled **Layouts** + Escalating Themes + **F6+ Aggression** | Enemy attack/volley cadence accelerates (up to `35%` faster by F20) and enemy projectiles speed up (up to `+25%` by F20). Rare **Special Floor Events** (`22%` chance on F3+ with `2`-floor cooldown: *Gilded Swarm*, *Blood Moon* `+50%` loot / faster foes, *Cursed Altar* `-1 HP` for Fusion Core + `+20` Shards). |
+| **10** | **The Obsidian Warden (`crystal_warden`)** (`Classic Crypt`) | Two-phase boss test (`2100+ HP`), drops `2 BP` + guaranteed Fusion Core. Designed for **~10–15 runs** (T3–T4 town) mastery. |
+| **11+** | **Seamless Endless Descent** + **F12+ Dual-Affix Elites** | Continues automatically past F10 with faster cadence/bullets and Dual-Affix Elites (`50%` at F12 scaling to `100%` at F18+). |
+
+> [!NOTE]
+> **Pure Sniper Precision & Bank-Shot Crits:** Weapon AoEs are tightly scoped (`4–8 px` rail beam half-width; `4 / 6 / 8` Blunderbuss pellets in a `18°–30°` cone with `1` wall bounce and `20 px` slag radius; zero auto-homing). Direct non-flank hits deal flat `1.0×` damage (`0%` random crit), whereas **Bank Shots** (wall/bumper bounces) gain `+20%` damage and unlock **Bank-Shot Crits** (`55%` base + Blacksmith/Deadeye bonuses).
 
 ---
 
-## 5. Roguelite Buildcraft: 8 Behavioral Traits & 5 Slot-Freeing Apex Fusions
+## 5. Roguelite Buildcraft: Dual-Track Runes, Passives, Evolutions & Apex Hybrids
 
-### 5.1 Four-Slot Trait Economy & Slot-Freeing Fusions
-Players can hold up to **4 Active Traits** simultaneously (each upgrading **Lv.1 → Lv.3**). Rather than boring `+10% damage` stat sticks, every Trait mutates a core kinetic verb (*Bounce*, *Brake*, *Flight*, *Graze*, *Ram*).
+### 5.1 Dual-Track Slot Economy & 2-Tier Evolution Loop
+Runs split upgrades into two independent tracks in `RunManager` and `DraftOverlay`:
+- **Active Runes** (`3` base slots, expanding to `4` at **Apothecary T3** and `5` at **Apothecary T5**): On-hit, bounce, echo, and void-control status/damage engines (`Lv. 1–3`). Two Rare Runes unlock at **Apothecary T3**.
+- **Tactical Passives** (`2` base slots, expanding to `3` at **Market T2** and `4` at **Market T3**): Kinetic stat, Bank-Crit, parry, sustain, ram, and economy multipliers (`Lv. 1–3`).
+- **Two-Tier Evolution Forging & Codex (1 Slot Occupied per Evolution / Apex):**
+  - **Tier-1 Evolutions (6):** Require **both partner Runes at Lv. 3**. Forging an Evolution in `DraftOverlay` merges them into **1 occupied Rune slot** (net freeing `1` slot instead of `2`) while retaining both component Runes' Lv. 3 effects via `_fused_trait_levels`. `EVO PAIR!` draft weighting is probabilistic (`40%`).
+  - **Tier-2 Apex Hybrids (3):** Unlocked by **Apothecary T4**. Require **two active Tier-1 Evolutions** and merge them into **1 Apex slot** while retaining both Tier-1 effects via `_fused_evolutions`.
+  - **Interactive Codex & Fallback:** `DraftOverlay` includes an interactive `CODEX` drawer showing live recipe progress (`0/3`, `READY!`, `EVOLVED`, `FORGED`, or `ALCH T4` lock). If all eligible Runes and Passives are maxed or banished, **Arcane Overflow** grants `+25 Relic Shards & Full Heal`.
 
-When you hold two compatible Traits—and either pick up a **Fusion Core** (guaranteed at Wave 5 & Wave 8) or level up with both partners at **Lv.2+**—the Draft offers a radiant golden **APEX FUSION CARD**. Selecting it merges both Traits into a transcendent **Apex Fusion** and **frees one inventory slot**, letting your build snowball into glorious Wave 8–9 screen-clearing chaos!
+### 5.2 The 8 Active Runes (Lv. 1–3)
 
-### 5.2 The 8 Behavioral Traits
+| Rune Name | Internal ID | Tag | Lv. 1 / Lv. 2 / Lv. 3 Scaling | Evolution Partners |
+| :--- | :--- | :---: | :--- | :--- |
+| **Crimson Fang** | `crimson_fang` | `bleed` | Hits inflict `1 / 2 / 3` Bleed stacks; moving enemies take `+50%` Bleed tick DMG; Lv. 2–3 boost hemorrhage ticks and stacking speed. | *Ember Brand* → **Hemopyre**<br>*Void Tether* → **Abyssal Maul** |
+| **Ember Brand** | `ember_brand` | `burn` | Hits inflict Burn DoT (`+0% / +40% / +80%` DoT); slaying burning foes triggers a tight `26px` ignition splash (Lv. 2 `+35%` splash DMG; Lv. 3 spreads fresh Burn). | *Crimson Fang* → **Hemopyre**<br>*Rime Shard* → **Permafrost Spike** |
+| **Rime Shard** | `rime_shard` | `frost` | Hits inflict Frostbite (`-25% / -35% / -45%` speed) & Brittle (`+20% / +28% / +35%` DMG taken, `3.2s`). | *Storm Conduit* → **Glacial Storm**<br>*Ember Brand* → **Permafrost Spike** |
+| **Storm Conduit** | `storm_conduit` | `lightning` | Hits & wall bounces arc tight (`90 / 102 / 114 px`) chain lightning to `1 / 2 / 3` nearby foes (`0.24 + 0.08×lv` scaling). | *Rime Shard* → **Glacial Storm**<br>*Phantom Echo* → **Astral Lance** |
+| **Phantom Echo** | `phantom_echo` | `echo` | Fires 1 delayed echo strike at `38% / 50% / 65%` power (Vael: beam with `+1` bounce at Lv. 2+; Torin: flak aftershock); Lv. 3 copies active Rune statuses. | *Storm Conduit* → **Astral Lance** |
+| **Void Tether** | `void_tether` | `void` | Hits & bounces emit a tight `32px / 40px / 48px` Void micro-pull nudging enemies into bank lines. | *Crimson Fang* → **Abyssal Maul** |
+| **Vampiric Rune** *(Rare — Apothecary T3)* | `vampiric_rune` | `blood` | Bleed & Crit kills charge Blood Surge (`+1.0 / +1.4 / +1.8` charge per kill; `18` charge = `+1` HP heal). | *Executioner's Brand* → **Reaper's Oath** |
+| **Executioner's Brand** *(Rare — Apothecary T3)* | `executioner_brand` | `execute` | Hits stack Hunter's Mark (`+12%` DMG/stack); executes non-bosses below `15% / 20% / 24%` HP. | *Vampiric Rune* → **Reaper's Oath** |
 
-| Trait Name | Internal ID | Kinetic Trigger | Lv.1 / Lv.2 / Lv.3 Scaling | Fusion Partners |
-| :--- | :--- | :--- | :--- | :--- |
-| **Rune-Spark** | `wall_spark` | Wall Bounce | Fires `1 / 2 / 3` perpendicular `SparkBolt`s into the arena on every wall hit. | *Volley Split* → **Prism Storm**<br>*Quake Brake* → **Seismic Resonance** |
-| **Quake Brake** | `shockwave_brake` | Brake & Fire | Emits an expanding `ShockwaveRing` (`75 / 105 / 135 px` radius) that damages enemies and **destroys enemy bullets**. | *Frost Wake* → **Shatter Nova**<br>*Rune-Spark* → **Seismic Resonance** |
-| **Frost Wake** | `cryo_wake` | High-Speed Flight (`>400 px/s`) | Drops frosty slipstream nodes every `0.08s` that chill/slow enemies by `-30% / -45% / -60%` for `3.0s`. | *Quake Brake* → **Shatter Nova** |
-| **Volley Split** | `split_shot` | Brake & Fire | Adds `+1 / +2 / +3` angled side projectiles of your Signature Weapon (`-20%` dmg/side bolt). | *Rune-Spark* → **Prism Storm** |
-| **Blink Graze** | `phase_graze` | Near-Miss (`<34 px`) in Focus Ring | Refills `20% / 30% / 40%` Focus energy and grants **`+1` Charge Tier** (`0.35s` per-bullet CD). | *Overcharge Rune* → **Chrono Surge** |
-| **Soul Leech** | `kinetic_leech` | Ram Hit / Kill | Ramming restores `+15% / +22% / +30%` velocity surge and detonates a kinetic mini-blast on ram kills. | *Vortex Snare* → **Singularity Pinball** |
-| **Overcharge Rune** | `overclock_capacitor` | Wall Bounce / Cap | Unlocks **Tier 4 OVERDRIVE (`4.5×`)** and boosts bounce speed retention by `+6% / +10% / +14%`. | *Blink Graze* → **Chrono Surge** |
-| **Vortex Snare** | `gravity_snare` | Weapon Hit / Brake Point | Gently pulls nearby enemies inward toward weapon impacts and brake anchors, clumping mobs for piercing lines. | *Soul Leech* → **Singularity Pinball** |
+### 5.3 The 8 Tactical Passives (Lv. 1–3)
 
-### 5.3 The 5 Slot-Freeing Apex Fusions
+| Passive Name | Internal ID | Category | Lv. 1 / Lv. 2 / Lv. 3 Scaling |
+| :--- | :--- | :---: | :--- |
+| **Ricochet Mastery** | `ricochet_mastery` | `ricochet` | `+12% / +24% / +38%` DMG per Charge Tier & `+4% / +8% / +12%` wall bounce speed retention. |
+| **Deadeye Scope** | `deadeye_scope` | `crit` | `+8% / +16% / +24%` Bank-Shot Crit Chance & `+18% / +36% / +55%` Crit Damage. |
+| **Parry Guard** | `parry_guard` | `defense` | Brake reflects enemy bullets within `32px / 38px / 44px` straight back along `-bullet_vel` as golden bolts (`2.5s / 2.0s / 1.5s` CD, `1` wall bounce, zero homing). |
+| **Blood Chalice** | `blood_chalice` | `sustain` | Restore `+1` HP every `36 / 28 / 22` enemy kills. |
+| **Iron Spurs** | `iron_spurs` | `ram` | Ramming cracks/shatters front shields (`Lv. 1` crack, `Lv. 2–3` shatter), deals `+18% / +36% / +55%` Ram DMG & inflicts `1 / 2 / 3` Bleed stacks. |
+| **Glass Fang** | `glass_fang` | `risk` | `+18% / +32% / +48%` ALL Weapon & Ram DMG; `-1` Max HP (min `1` HP) on equip. |
+| **Tempo Surge** | `tempo_surge` | `focus` | `+25% / +50% / +75%` Focus recharge; grazing bullets during Focus grants `+1` Charge Tier (Lv. 2–3 also restore `+18% / +30%` Focus). |
+| **Executioner's Toll** | `executioner_toll` | `greed` | `+12% / +24% / +38%` DMG vs Elites & Bosses; `+10% / +20% / +32%` Relic Shards earned. |
 
-| Apex Fusion | Internal ID | Recipe (Frees 1 Slot!) | Transformative Gameplay Effect |
+### 5.4 The 6 Tier-1 Evolutions & 3 Tier-2 Apex Hybrids
+
+#### Tier-1 Evolutions (Require Both Runes at Lv. 3 — Occupy 1 Rune Slot)
+
+| Evolution Name | Internal ID | Recipe (Lv. 3 + Lv. 3) | Transformative Gameplay Effect |
 | :--- | :--- | :--- | :--- |
-| **Prism Storm** | `prism_storm` | *Rune-Spark* + *Volley Split* | Every single wall bounce blasts a full **3-way fan of your hero's Signature Weapon** at `50%` power directly into the room! |
-| **Shatter Nova** | `shatter_nova` | *Quake Brake* + *Frost Wake* | Braking simultaneously detonates **ALL active Frost Wake trail nodes** across the arena, dealing **`3×` shatter damage** to every chilled enemy! |
-| **Chrono Surge** | `chrono_surge` | *Blink Graze* + *Overcharge Rune* | Reaching Tier 3+ grants `0.5s` of **invulnerable bullet-eating Overdrive**, and every Focus graze launches homing lightning sparks at the nearest enemy! |
-| **Singularity Pinball** | `singularity_pinball` | *Soul Leech* + *Vortex Snare* | High-speed ramming drags nearby enemies into a swirling gravitational vortex behind you; **Brake & Fire obliterates the entire bunched cluster**! |
-| **Seismic Resonance** | `seismic_resonance` | *Rune-Spark* + *Quake Brake* | Your last **2 wall-impact coordinates** (`player.last_wall_hits`) simultaneously echo your Brake & Fire shockwave, turning the perimeter into an earthquake trap! |
+| **Hemopyre** | `hemo_pyre` | *Crimson Fang* + *Ember Brand* | Bleeding & burning foes erupt in a tight `28px` blood-fire detonation (`0.85×` burst, `0.40×` splash, `0.95s` CD)! |
+| **Glacial Storm** | `glacial_storm` | *Rime Shard* + *Storm Conduit* | Chain lightning shatters Brittle targets with cryo-arc overloads (`1.65×` arc DMG)! |
+| **Astral Lance** | `astral_lance` | *Phantom Echo* + *Storm Conduit* | Echo strikes leave `1.05s` crackling lightning lines (`max 2` active) along the fired trajectory! |
+| **Abyssal Maul** | `abyssal_maul` | *Void Tether* + *Crimson Fang* | Void pulls lacerate dragged enemies with Bleed & crush neighbors within `24px` (`0.35×` crush DMG)! |
+| **Permafrost Spike** | `frost_shatter` | *Rime Shard* + *Ember Brand* | Thermal shock! Igniting Frostbitten foes triggers a tight `24px` Shatter spike (`1.45×` DMG + `0.5s` stun)! |
+| **Reaper's Oath** | `reaper_oath` | *Vampiric Rune* + *Executioner's Brand* | Executions grant `+4` Blood Surge charge and jump `2` Mark stacks to the nearest survivor! |
+
+#### Tier-2 Apex Hybrids (Require 2 Tier-1 Evolutions + Apothecary T4 — Occupy 1 Slot)
+
+| Apex Hybrid Name | Internal ID | Recipe (Evo + Evo) | Transformative Gameplay Effect |
+| :--- | :--- | :--- | :--- |
+| **Eclipse Singularity** | `eclipse_singularity` | *Abyssal Maul* + *Hemopyre* | **APEX:** Tight `54px` Void core compresses bleeding, burning foes before a `50px` crimson implosion (`1.20×` DMG)! |
+| **Tempest of Ruin** | `tempest_of_ruin` | *Glacial Storm* + *Astral Lance* | **APEX:** Wall bounces fire twin **aimed ricochet Storm Lances** (`±13°` off travel angle, 1 wall bounce, `0.85×` DMG, `1.65×` vs Chilled)! |
+| **Crimson Sovereign** | `crimson_sovereign` | *Reaper's Oath* + *Hemopyre* | **APEX:** Unlocks **Charge Tier 4** (`2.85×`); Hemopyre & Executes fire **3 aimed non-homing piercing ricochet crimson daggers** (`0.55×` DMG)! |
 
 ---
 
-## 6. Cozy Guild Camp Meta-Hub & UI Ergonomics
+## 6. Crypt Sanctuary Meta-Hub & UI Ergonomics
 
 ### 6.1 In-Combat HUD & Diegetic Focus Language
 - **Diegetic World Feedback (Eyes Stay on Your Hero):**
@@ -241,26 +269,29 @@ When you hold two compatible Traits—and either pick up a **Fusion Core** (guar
 - **Portrait `360×640` HUD Chrome (`CombatHUD`):**
   - `y = 0..4`: Full-width glowing **4px XP Progress Ribbon**.
   - `y = 4..42`: Compact semi-transparent dungeon stone header — **Left:** animated HP heart pips (flash white & shake on damage); **Center:** `WAVE X / 10` (or `ABYSS W11`) with mini-boss crown at W5 & boss skull at W10; **Right:** Relic Shards counter, Pause (`||`), and clickable `[F1] Test` pill for desktop playtesting.
-  - Contextual **Boss HP Bar** directly beneath header with Boss title and a crisp `50%` Phase 2 notch.
-  - Unobtrusive bottom-corner Equipped Trait / Fusion icon badges (`max 4 slots`) + fade-out Wave 1 control tip.
+  - Contextual **Boss HP Bar** directly beneath header with Boss title and a crisp `50%` Phase 2 notch, plus a `2.5s` **Floor Modifier Toast** announcing rolled Layout, Theme, and rare Special Events on non-boss floors.
+  - Unobtrusive bottom-corner Equipped Rune / Passive / Evolution badges + fade-out Wave 1 control tip.
 
-### 6.2 Cozy Guild Camp Hub & Thumb-Zone Drafting
-- **Trait & Fusion Draft Overlay (`DraftOverlay`, `PROCESS_MODE_ALWAYS`):**
-  - Snappy `0.15s` pop-in presenting **3 crisp Trait Cards** anchored in the **middle-lower thumb zone** for comfortable one-handed portrait tapping.
-  - Each card displays its `24×24` pixel-art icon (`assets/sprites/icons/`), Trait Name, Level pips (`Lv.1 → Lv.2`), punchy 1-line kinetic effect, and a shimmering golden **`FUSION PAIR!`** badge whenever it pairs with an already-equipped Trait.
-  - Bottom utility strip shows the 4 Equipped Trait slots plus **Reroll** and **Banish** buttons.
-- **Cozy Guild Camp Dual-Currency Progression (`MetaManager` → `user://ricochet_zero_save.json`):**
-  - **Relic Shards (Soft Currency — Vertical Power, Hard-Capped at Lv.5):**
-    - *Rune Temper* (`+6%` weapon damage/level, max `+30%`)
-    - *Impact Plating* (`+8%` ram damage/level, max `+40%`)
-    - *Guild Vitality* (`+1` Max HP at Lv.2 & Lv.5, max `+2 HP`)
-    - *Chrono Lens* (`+0.08s` Focus capacity & `+8%` recharge/level, max Lv.5)
-    - *Loot Magnet* (`+14 px` pickup magnet radius/level, max `+70 px`)
-  - **Ancient Grimoires (Milestone Currency — Horizontal Variety & Agency):**
-    - Unlock additional playable Heroes (**Bramble** unlocked for free in prototype; **Vesper** & **Volt** unlockable in full release)
-    - Unlock Draft utility (**+1 Reroll**, **+1 Banish** per run)
-    - Unlock **Sector 2: Clockwork Pinball Crypt** & **Sector 3: Arcane Prism Sanctum**
-    - Unlock expansion Trait & Apex Fusion packs
+### 6.2 Town Sanctuary 20×20 Merge Grid & Thumb-Zone Drafting
+- **Dual-Track Draft Overlay (`DraftOverlay`, `PROCESS_MODE_ALWAYS`):**
+  - Snappy `0.15s` pop-in presenting **3 dark-fantasy 9-slice cards** (`RUNE`, `RARE RUNE`, `PASSIVE`, `LV.3 EVO`, or `APEX HYBRID`) anchored in the middle thumb zone, plus an interactive **`CODEX`** toggle to inspect all 6 Evolutions and 3 Apex Hybrids.
+  - Each card displays its pixel-art icon (`assets/sprites/icons/`), Trait Name, level pips (`Lv.1 → Lv.3`), concise scaling effect, and a `40%`-weighted **`EVO PAIR!`** badge whenever a Rune pairs with an equipped Rune toward a Tier-1 Evolution.
+  - Bottom utility strip shows separate **Runes** (`3–5` slots, showing occupied `EVO`/`APX` pills as well as Runes) and **Passives** (`2–4` slots) rows, active Evolution/Apex counters, and **Reroll** (`1` base, up to `3`) / **Banish** (`0` base, up to `2`) buttons scaled by **Market**.
+- **Town Sanctuary 20×20 Merge Progression (`MetaManager` v3 → `user://ricochet_zero_save.json` via `SanctuaryOverlay`):**
+  - **20×20 Expanding Town Grid:** The central `10×10` (`100` tiles) starts unlocked; outer rings expand at Best Floor milestones (`F3`, `F6`, `F10`). Only the highest-tier structure of each trade contributes combat stats; duplicates grant capped Town Prosperity (`+15%` max Loot/XP). Salvage refunds `min(round(base_cost × 0.45 × 2^(tier-1)), base_cost × 5)`.
+  - **Dual-Cost Merges & Non-Resetting T1 Costs:**
+    - **Relic Shards (`~60%` tighter drop economy):** T1 structures cost `base_cost + mini(tier_units, 12) × cost_step` where `tier_units = sum(2^(tier-1))`, so merging twins **never** lowers build costs.
+    - **Dual-Cost Merge Table:** `T1→T2: 45 SHD (0 BP)`, `T2→T3: 130 SHD + 2 BP`, `T3→T4: 280 SHD + 5 BP`, `T4→T5: 550 SHD + 10 BP`. Elite Blueprint drop chance is `10%` (`16%` with **Market T3**).
+    - **Flattened Tier Power (`TIER_POWER`):** `T1 = 1.0`, `T2 = 2.0`, `T3 = 3.5`, `T4 = 5.5`, `T5 = 8.0`.
+
+| Structure (`id`) | Tier Names (T1 → T5) | Base Cost (`+Step`) | Best-Tier Combat Scaling | Max-Tier Milestones |
+| :--- | :--- | :---: | :--- | :--- |
+| **Blacksmith** (`forge`) | Ashen Anvil → Runed Furnace → Crimson Foundry → Obsidian Crucible → Hellfire Citadel | `45` (`+14`) | `+8%` Weapon DMG, `+5%` Ram DMG, `+2%` Bank-Crit Chance (cap `+30%`), `+4%` Crit DMG per power | — |
+| **Apothecary** (`apothecary`) | Potion Cart → Herb Cottage → Brewshop → Elixir House → Potion Greenhouse | `55` (`+16`) | `+5%` Status Potency per power | **T3:** 4th Rune Slot + Rare Runes (`Vampiric Rune`, `Executioner's Brand`)<br>**T4:** Tier-2 Apex Hybrids<br>**T5:** 5th Rune Slot |
+| **Bakery** (`bakery`) | Clay Bread Oven → Village Bakery → Windmill Bakehouse → Grand Patisserie → Royal Cake House | `45` (`+14`) | Starting Max HP `= floor(sqrt(power × 1.4))`, `+2.5 px` Magnet/pwr | **T2:** `+1` Boss Meal Heal<br>**T4:** `+2` Boss Meal Heal |
+| **Church** (`church`) | Garden Shrine → Village Chapel → Bell-Tower Parish → Golden Sanctuary → Grand Cathedral | `50` (`+15`) | — | **T2:** `+15%` Focus Recharge<br>**T3:** `+1` Max HP<br>**T4:** Divine Shield (1 fatal save/run) & `+28%` Focus Recharge<br>**T5:** `+1` Max HP |
+| **Tavern** (`tavern`) | Campfire Camp → Mug Taproom → Beer-Garden Inn → Festival Alehouse → Grand Mead Lodge | `50` (`+15`) | `+6%` Ram DMG per power | **T1–T3:** Hero Signature Mastery (*T2:* Vael rail execute `1.45×→1.70×`, Torin Forge Recoil reloads `+1` flak shell/launch; *T3:* Vael launches start at Charge `T1`)<br>**T4:** `+0.30s` Aim Focus |
+| **Market** (`market`) | Peddler's Stall → Merchant Shop → Bazaar Stalls → Covered Market → Grand Bazaar | `52` (`+16`) | `+3%` Shards & XP Earned (+ max `15%` Prosperity) | **T1:** `+1` Reroll (`1→2`)<br>**T2:** 3rd Passive Slot (`2→3`) & `+1` Banish (`0→1`)<br>**T3:** 4th Passive Slot (`3→4`), `+1` Reroll (`2→3`), `+6%` Elite BP Drop (`10%→16%`)<br>**T4:** `+1` Banish (`1→2`) |
 
 ---
 
@@ -318,12 +349,12 @@ assets/sprites/                  # Crisp generated 2D pixel sheets, projectiles,
 src/
   main.gd, main.tscn             # Root orchestrator, Camera2D, FocusVignette, HUD & Overlays
   autoload/
-    meta_manager.gd              # Persistent JSON save (user://ricochet_zero_save.json)
-    run_manager.gd               # Run state, wave/XP/HP signals, Trait & Fusion state, damage math
+    meta_manager.gd              # Persistent JSON v2 save (4x4 Crypt Sanctuary grid, Shards & Blueprints)
+    run_manager.gd               # Run state, wave/XP/HP signals, Dual-Track Runes/Passives, Evolutions & Apex Hybrids
     vfx_manager.gd               # Decoupled hit-stop, camera trauma, particles, floating numbers
     audio_manager.gd             # Procedural WAV synthesizer + Focus Ring SFX low-pass tween
   resources/
-    data_registry.gd             # Static definitions: 4 Heroes, 8 Traits, 5 Apex Fusions, Bestiary
+    data_registry.gd             # Static definitions: 4 Heroes, 8 Runes, 8 Passives, 6 Evolutions, 3 Apex Hybrids, Bestiary
     sprite_library.gd            # AtlasTexture sprite sheet slicer & texture accessor
     character_data.gd, trait_data.gd, fusion_recipe.gd, enemy_data.gd, wave_data.gd, sector_data.gd
   arenas/
@@ -342,9 +373,9 @@ src/
       pickup.gd                  # xp, shard, fusion_core, heal + magnet & end-of-wave vacuum
   systems/
     wave_spawner.gd              # Curated W1-10 progression + W11+ Descend Deeper procedural endless
-    trait_engine.gd              # Signal-driven execution of all 8 Traits & 5 Apex Fusions
+    trait_engine.gd              # Signal-driven execution of all 8 Runes, 8 Passives, 6 Evolutions & 3 Apex Hybrids
   ui/
-    combat_hud.gd, draft_overlay.gd, title_overlay.gd, run_summary_overlay.gd, playtest_debug_panel.gd
+    combat_hud.gd, draft_overlay.gd, sanctuary_overlay.gd, title_overlay.gd, run_summary_overlay.gd, playtest_debug_panel.gd
   vfx/
     hit_flash.gdshader, focus_vignette.gdshader, damage_number.gd
 ```
@@ -379,8 +410,8 @@ src/
 
 | Phase | Milestone Scope | Definition of Done |
 | :--- | :--- | :--- |
-| **Phase 1 — Playable Vertical Slice *(Current Build)*** | Sector 1 Mossy Rune Pit, **Kip** & **Bramble**, locked Pure Momentum & Focus Ring physics, all 5 Monsters + Wave 5 Royal Slime + Wave 10 Crystal Warden, all 8 Traits + 5 Slot-Freeing Apex Fusions, Descend Deeper endless mode, procedural pentatonic audio, pixel sprite library, `F1` Playtest Debug Panel. | Playable start-to-finish 10-wave run in Godot 4.7.2 with zero errors, crisp pixel visuals, and verifiable fun/scalability via the Rubric below. |
-| **Phase 2 — Roster, Sectors & Guild Camp Hub** | Implement **Vesper** (2-bounce preview + rebounding chakrams) & **Volt** (Wall Rune Pegs + Arc Tether); add **Sector 2: Clockwork Pinball Crypt** & **Sector 3: Arcane Prism Sanctum**; build the interactive **Cozy Guild Camp** upgrade & unlock UI screen. | Full 4-hero × 3-sector replayability matrix with persistent Relic Shard & Grimoire progression loop. |
+| **Phase 1 — Playable Vertical Slice *(Current Build)*** | Sector 1 Mossy Rune Pit, **Kip** & **Bramble**, locked Pure Momentum & Focus Ring physics, all 5 Monsters + Wave 5 Royal Slime + Wave 10 Crystal Warden, 8 Active Runes + 8 Tactical Passives + 6 Tier-1 Evolutions + 3 Tier-2 Apex Hybrids, **Crypt Sanctuary** 4×4 merge grid, Descend Deeper endless mode, procedural pentatonic audio, pixel sprite library, `F1` Playtest Debug Panel. | Playable start-to-finish 10-wave run in Godot 4.7.2 with zero errors, crisp pixel visuals, and verifiable fun/scalability via the Rubric below. |
+| **Phase 2 — Roster, Sectors & Expansion** | Implement **Vesper** (2-bounce preview + rebounding chakrams) & **Volt** (Wall Rune Pegs + Arc Tether); add **Sector 2: Clockwork Pinball Crypt** & **Sector 3: Arcane Prism Sanctum**; expand **Crypt Sanctuary** hero & sector unlock progression. | Full 4-hero × 3-sector replayability matrix with persistent Relic Shard & Blueprint progression loop. |
 | **Phase 3 — Polish, Content Packs & Release** | Hand-crafted portrait art & emote flourishes, daily seeded dungeon challenges, expansion Trait/Fusion packs, mobile haptics & safe-area polish, Android / iOS / Steam / itch.io builds. | Release-candidate performance (`60 fps` steady on mid-tier mobile) and validated retention across blind playtests. |
 
 ### 9.2 Playtest Evaluation Rubric (Testing Fun & Scalability)
@@ -392,5 +423,5 @@ Use the built-in **`F1` Playtest Debug Panel** (plus full cold runs from Wave 1)
 | **1. Core Kinetic Feel** | Play Waves 1–3 with **Kip**, deliberately avoiding Traits at first. | Drag → 1-bounce preview → wall-squish → Brake & Fire feels snappy, rhythmic, and intrinsically satisfying within 30 seconds; pentatonic audio makes Tier 3 unmistakable without looking at pips. | Accidental fires when trying to drag; sluggish recovery; horizontal wall stalls; missed launches when Focus Ring runs out. |
 | **2. Aiming & Shield Fairness** | Fight Shield-Slimes on Wave 1–4 and Royal Slime on Wave 5 under ZERO magnetism. | Front shots cleanly clang `"BLOCKED"`; slow turn + lunge turn-lock makes banking behind shields feel fair and earned; rear `1.5×` crits pop unmistakably. | Enemies snap-turn too quickly to flank; player feels cheated by unpredictable bounces or invisible shield arcs. |
 | **3. Hero Differentiation** | Swap Kip ↔ Bramble (`F1` or Title) and play Waves 1–5 with each. | **Kip** feels like a surgical starlight rail-sniper; **Bramble** feels like an explosive pinball brawler chaining `-0.75` backward wall-recoil charges into shield-cracking T3 blasts. | Both heroes feel like minor stat reskins of the exact same movement rhythm. |
-| **4. Roguelite Scalability & Fusions** | Use normal play + `F1` (`Trigger Level-Up Draft`, `Spawn Fusion Core`, `Jump W8/W10`) to test at least 3 Apex Fusions (*Prism Storm*, *Shatter Nova*, *Seismic Resonance*). | Slot-freeing Fusions visibly transform arena geometry and deliver joyful Wave 8–9 screen-clearing bursts while still demanding dodging against Wave 10 Boss patterns. | Fusions feel like muted numerical buffs, lag frame rate, or trivialize Wave 10 Boss mechanics in <10 seconds. |
+| **4. Roguelite Scalability & Evolutions** | Use normal play + `F1` (`Trigger Level-Up Draft`, `Spawn Fusion Core`, `Jump W8/W10`) to test at least 3 Tier-1 Evolutions (*Hemopyre*, *Glacial Storm*, *Astral Lance*) and an Apex Hybrid. | Slot-freeing Lv. 3 Evolutions and Apex Hybrids visibly transform arena geometry and deliver joyful Wave 8–9 screen-clearing bursts while still demanding dodging against Wave 10 Boss patterns. | Evolutions feel like muted numerical buffs, lag frame rate, or trivialize Wave 10 Boss mechanics in <10 seconds. |
 | **5. Run Arc & Replay Pull** | Complete a full Wave 1 → 10 run without debug cheats, then test **Descend Deeper**. | Run lands cleanly in the **5–8 minute** window; Wave 4–5 creates authentic tension without feeling stat-gated; defeating the Crystal Warden sparks an immediate urge to click **Descend Deeper** or **Play Again** with the other hero. | Run drags past 12 minutes; Wave 4 feels mathematically unbeatable without meta upgrades; victory screen feels flat. |

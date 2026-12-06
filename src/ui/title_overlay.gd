@@ -117,15 +117,15 @@ func _build_ui() -> void:
 	ctrl_panel.add_child(c_vbox)
 
 	var c_hdr := Label.new()
-	c_hdr.text = "COMBAT CONTROLS (360° AIM)"
+	c_hdr.text = "COMBAT CONTROLS (360° DASH)"
 	c_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UITheme.apply_pixel_label(c_hdr, 8, Color(0.96, 0.74, 0.30), true)
 	c_vbox.add_child(c_hdr)
 
 	var lines := [
-		"• Drag: Slow-Mo 360° Aim + Bank Preview -> Dash",
-		"• Tap / RMB / Space: Stop & Fire (even standing!)",
-		"• Wall Bounces charge up to 3x! Break shields or Crit!",
+		"• Drag: 360° Slow-Mo Dash",
+		"• Tap Mid-Dash / RMB / Space: Brake & Fire",
+		"• Vael: 1 Ricochet Beam | Torin: 2 Recoil Shells",
 	]
 	for ln in lines:
 		var l := Label.new()
@@ -134,11 +134,11 @@ func _build_ui() -> void:
 		UITheme.apply_body_label(l, 11, Color(0.88, 0.84, 0.78))
 		c_vbox.add_child(l)
 
-	# Permanent Blood Forge Upgrade Shop button (y = 517..563)
+	# Crypt Sanctuary 4x4 Merge Builder button (y = 517..563)
 	_forge_btn = Button.new()
 	_forge_btn.position = Vector2(18, 517)
 	_forge_btn.size = Vector2(324, 46)
-	_forge_btn.text = "BLOOD FORGE • 0 SHARDS"
+	_forge_btn.text = "CRYPT SANCTUARY"
 	UITheme.apply_button_style(_forge_btn, "iron", Color(0.86, 0.82, 0.76), 9)
 	_forge_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
@@ -254,7 +254,7 @@ func _build_hero_card(hero: CharacterData) -> Control:
 	vbox.add_child(tag_lbl)
 
 	var bio_lbl := Label.new()
-	bio_lbl.text = hero.bio
+	bio_lbl.text = hero.passive_desc
 	bio_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bio_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	UITheme.apply_body_label(bio_lbl, 11, Color(0.82, 0.86, 0.94))
@@ -291,23 +291,21 @@ func refresh_meta_display() -> void:
 
 func _refresh_meta() -> void:
 	if _meta_lbl != null:
-		_meta_lbl.text = "Shards: %d  •  Best Depth: F%d  •  Runs: %d" % [
+		_meta_lbl.text = "Shards: %d  |  BP: %d  |  Best: F%d" % [
 			MetaManager.relic_shards,
+			MetaManager.blueprints,
 			MetaManager.best_wave,
-			MetaManager.total_runs,
 		]
 	if _forge_btn != null:
-		var affordable := false
-		for def in MetaManager.get_upgrade_defs():
-			var uid: String = str(def["id"])
-			if MetaManager.get_upgrade_level(uid) < MetaManager.MAX_UPGRADE_LEVEL and MetaManager.relic_shards >= MetaManager.get_upgrade_cost(uid):
-				affordable = true
-				break
-		_forge_btn.text = ("BLOOD FORGE • UPGRADE! (%d)" % MetaManager.relic_shards) if affordable else ("BLOOD FORGE • %d SHARDS" % MetaManager.relic_shards)
-		if affordable:
+		if MetaManager.has_any_mergeable_pair():
+			_forge_btn.text = "CRYPT SANCTUARY - MERGE READY!"
+			UITheme.apply_button_style(_forge_btn, "gold", Color(1.0, 0.96, 0.84), 9)
+		elif MetaManager.can_afford_any_action():
+			_forge_btn.text = "CRYPT SANCTUARY - BUILD (%d SHD)" % MetaManager.relic_shards
 			UITheme.apply_button_style(_forge_btn, "gold", Color(1.0, 0.96, 0.84), 9)
 		else:
-			UITheme.apply_button_style(_forge_btn, "iron", Color(0.84, 0.80, 0.74), 9)
+			_forge_btn.text = "CRYPT SANCTUARY (%d SHD | %d BP)" % [MetaManager.relic_shards, MetaManager.blueprints]
+			UITheme.apply_button_style(_forge_btn, "iron", Color(0.86, 0.82, 0.76), 9)
 
 
 func _make_teaser_chip(text: String, accent: Color) -> Control:

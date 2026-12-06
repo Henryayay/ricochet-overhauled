@@ -1,14 +1,64 @@
 extends Node
 
+signal sanctuary_changed()
+signal currencies_changed()
+
 const SAVE_PATH := "user://ricochet_zero_save.json"
-const MAX_UPGRADE_LEVEL := 10
+const SAVE_VERSION := 3
+const TOWN_GRID_COLS := 20
+const TOWN_GRID_ROWS := 20
+const GRID_COLS := 4
+const GRID_ROWS := 4
+const GRID_SIZE := 16
+const MAX_BUILDING_TIER := 5
+const MAX_UPGRADE_LEVEL := 10 # Kept for legacy UI compatibility
+
+# Flattened curve: meaningful mastery without late-game god-mode stats
+const TIER_POWER: Array[float] = [0.0, 1.0, 2.0, 3.5, 5.5, 8.0]
+
+# Indexed by current tier before merge:
+# T1+T1->T2: 45 SHD, 0 BP | T2+T2->T3: 130 SHD + 2 BP | T3+T3->T4: 280 SHD + 5 BP | T4+T4->T5: 550 SHD + 10 BP
+const MERGE_SHARD_COSTS: Array[int] = [0, 45, 130, 280, 550, 0]
+const MERGE_BLUEPRINT_COSTS: Array[int] = [0, 0, 2, 5, 10, 0]
+
+const VALID_BUILDING_IDS: Array[String] = [
+	"forge",
+	"bakery",
+	"church",
+	"tavern",
+	"apothecary",
+	"market",
+]
+
+const LEGACY_BUILDING_MAP: Dictionary = {
+	"forge": "forge",
+	"spire": "apothecary",
+	"chapel": "church",
+	"war_hall": "tavern",
+	"vault": "market",
+}
+
+const MAX_TOWN_PROSPERITY_BONUS := 0.15
 
 var relic_shards: int = 0
-var grimoires: int = 0
+var blueprints: int = 0
+var grimoires: int = 0 # Kept for compatibility
 var selected_hero_id: String = "kip"
 var best_wave: int = 0
 var total_runs: int = 0
 
+# Multi-zone persistent state
+var active_zone_id: String = "zone_1"
+var unlocked_zones: Array[String] = ["zone_1"]
+# Sparse map for active zone: "x,y" -> {"type": String, "tier": int}
+var town_buildings: Dictionary = {}
+# Stored per-zone dictionaries: zone_id -> {"buildings": Dictionary, "completed": bool}
+var zones_data: Dictionary = {}
+
+# Legacy 16-slot array kept only for v2 migration compatibility
+var sanctuary_grid: Array = []
+
+# Kept for backward compatibility with legacy Blood Forge UI
 var upgrades: Dictionary = {
 	"damage": 0,
 	"ram": 0,
@@ -20,41 +70,663 @@ var upgrades: Dictionary = {
 }
 
 
+func _init() -> void:
+	_init_empty_town()
+
+
 func _ready() -> void:
+	_init_empty_town()
 	load_data()
 
 
+func _init_empty_town() -> void:
+	town_buildings.clear()
+	zones_data = {
+		"zone_1": {"buildings": {}, "completed": false},
+	}
+	sanctuary_grid.clear()
+	for _i in range(GRID_SIZE):
+		sanctuary_grid.append({})
+
+
+# ------------------------------------------------------------------------------
+# Building Definitions & Costs (6 Daily-Life Trades)
+# ------------------------------------------------------------------------------
+
+func get_building_defs() -> Array[Dictionary]:
+	return [
+		{
+			"id": "forge",
+			"name": "Blacksmith",
+			"short_name": "SMITH",
+			"tier_names": [
+				"Ashen Anvil",
+				"Runed Furnace",
+				"Crimson Foundry",
+				"Obsidian Crucible",
+				"Hellfire Citadel",
+			],
+			"short_role": "+DMG, +Crit & +Ram",
+			"color": Color(0.95, 0.40, 0.25),
+			"base_cost": 45,
+			"cost_step": 14,
+			"milestone_desc": "Best tier scales Weapon DMG (+8%/pwr), Bank-Crit Chance (+2%/pwr), Crit DMG (+4%/pwr) & Ram (+5%/pwr).",
+		},
+		{
+			"id": "bakery",
+			"name": "Bakery",
+			"short_name": "BAKERY",
+			"tier_names": [
+				"Clay Bread Oven",
+				"Village Bakery",
+				"Windmill Bakehouse",
+				"Grand Patisserie",
+				"Royal Cake House",
+			],
+			"short_role": "Max HP, Meals & Magnet",
+			"color": Color(1.00, 0.66, 0.30),
+			"base_cost": 45,
+			"cost_step": 14,
+			"milestone_desc": "T2: +1 Boss Meal Heal • T4: +2 Boss Meal Heal. Best tier scales Starting Max HP & Pickup Magnet.",
+		},
+		{
+			"id": "church",
+			"name": "Church",
+			"short_name": "CHURCH",
+			"tier_names": [
+				"Garden Shrine",
+				"Village Chapel",
+				"Bell-Tower Parish",
+				"Golden Sanctuary",
+				"Grand Cathedral",
+			],
+			"short_role": "Divine Shield & Focus",
+			"color": Color(0.40, 0.70, 1.00),
+			"base_cost": 50,
+			"cost_step": 15,
+			"milestone_desc": "T2: +15% Focus Recharge • T3: +1 HP • T4: Divine Shield (1 fatal save/run) & +28% Focus Recharge • T5: +1 HP.",
+		},
+		{
+			"id": "tavern",
+			"name": "Tavern",
+			"short_name": "TAVERN",
+			"tier_names": [
+				"Campfire Camp",
+				"Mug Taproom",
+				"Beer-Garden Inn",
+				"Festival Alehouse",
+				"Grand Mead Lodge",
+			],
+			"short_role": "Hero Mastery & Focus",
+			"color": Color(0.35, 0.84, 0.52),
+			"base_cost": 50,
+			"cost_step": 15,
+			"milestone_desc": "T1-T3: Hero Signature Mastery • T4: +0.30s Aim Focus. Best tier scales Dash Ram (+6%/pwr).",
+		},
+		{
+			"id": "apothecary",
+			"name": "Apothecary",
+			"short_name": "ALCH",
+			"tier_names": [
+				"Potion Cart",
+				"Herb Cottage",
+				"Brewshop",
+				"Elixir House",
+				"Potion Greenhouse",
+			],
+			"short_role": "Rune Slots & Potency",
+			"color": Color(0.72, 0.50, 1.00),
+			"base_cost": 55,
+			"cost_step": 16,
+			"milestone_desc": "T3: 4th Rune Slot + Rare Runes • T4: Apex Hybrids • T5: 5th Rune Slot. Best tier: +5% Status Potency/pwr.",
+		},
+		{
+			"id": "market",
+			"name": "Market",
+			"short_name": "MARKET",
+			"tier_names": [
+				"Peddler's Stall",
+				"Merchant Shop",
+				"Bazaar Stalls",
+				"Covered Market",
+				"Grand Bazaar",
+			],
+			"short_role": "Passives, Rerolls & Loot",
+			"color": Color(1.00, 0.82, 0.30),
+			"base_cost": 52,
+			"cost_step": 16,
+			"milestone_desc": "T1: +1 Reroll • T2: 3rd Passive +1 Banish • T3: 4th Passive, +1 Reroll, +6% Elite BP • T4: +1 Banish.",
+		},
+	]
+
+
+func get_building_def(btype: String) -> Dictionary:
+	for def in get_building_defs():
+		if str(def.get("id", "")) == btype:
+			return def
+	return {}
+
+
+func get_building_tier_name(btype: String, tier: int) -> String:
+	var def: Dictionary = get_building_def(btype)
+	if def.is_empty():
+		return btype.capitalize()
+	var names: Array = def.get("tier_names", [])
+	if names.is_empty():
+		return str(def.get("name", btype.capitalize()))
+	var idx: int = clampi(tier - 1, 0, names.size() - 1)
+	return str(names[idx])
+
+
+func get_building_tier_units(btype: String) -> int:
+	var units: int = 0
+	for entry in town_buildings.values():
+		if typeof(entry) == TYPE_DICTIONARY and str((entry as Dictionary).get("type", "")) == btype:
+			var t: int = clampi(int((entry as Dictionary).get("tier", 1)), 1, MAX_BUILDING_TIER)
+			units += int(round(pow(2.0, float(t - 1))))
+	return units
+
+
+func get_build_cost(btype: String) -> int:
+	var def: Dictionary = get_building_def(btype)
+	if def.is_empty():
+		return 9999
+	var base_cost: int = int(def.get("base_cost", 45))
+	var cost_step: int = int(def.get("cost_step", 14))
+	# Scale off cumulative tier-units (2^(tier-1)) so merging 2xT1 -> 1xT2 NEVER resets price downward
+	return base_cost + mini(get_building_tier_units(btype), 12) * cost_step
+
+
+func get_merge_costs(tier: int) -> Dictionary:
+	var idx: int = clampi(tier, 0, MAX_BUILDING_TIER)
+	return {
+		"shards": MERGE_SHARD_COSTS[idx],
+		"bp": MERGE_BLUEPRINT_COSTS[idx],
+	}
+
+
+# ------------------------------------------------------------------------------
+# Massive 20x20 Town Coordinate Grid API
+# ------------------------------------------------------------------------------
+
+static func tile_key(cell: Vector2i) -> String:
+	return "%d,%d" % [cell.x, cell.y]
+
+
+static func parse_tile_key(key: String) -> Vector2i:
+	var parts := key.split(",")
+	if parts.size() != 2:
+		return Vector2i(-1, -1)
+	return Vector2i(int(parts[0]), int(parts[1]))
+
+
+func is_valid_tile(cell: Vector2i) -> bool:
+	return cell.x >= 0 and cell.x < TOWN_GRID_COLS and cell.y >= 0 and cell.y < TOWN_GRID_ROWS
+
+
+func get_tile_unlock_depth(cell: Vector2i) -> int:
+	if not is_valid_tile(cell):
+		return 999
+	# Central 10x10 (5..14) open immediately; expands to 14x14 (F3), 18x18 (F6), full 20x20 (F10)
+	if cell.x >= 5 and cell.x <= 14 and cell.y >= 5 and cell.y <= 14:
+		return 0
+	if cell.x >= 3 and cell.x <= 16 and cell.y >= 3 and cell.y <= 16:
+		return 3
+	if cell.x >= 1 and cell.x <= 18 and cell.y >= 1 and cell.y <= 18:
+		return 6
+	return 10
+
+
+func is_tile_unlocked(cell: Vector2i) -> bool:
+	if not is_valid_tile(cell):
+		return false
+	return best_wave >= get_tile_unlock_depth(cell)
+
+
+func get_tile(cell: Vector2i) -> Dictionary:
+	if not is_valid_tile(cell):
+		return {}
+	var key := tile_key(cell)
+	var entry: Variant = town_buildings.get(key, {})
+	if typeof(entry) == TYPE_DICTIONARY:
+		return entry
+	return {}
+
+
+func get_unlocked_tile_count() -> int:
+	var count: int = 0
+	for y in range(TOWN_GRID_ROWS):
+		for x in range(TOWN_GRID_COLS):
+			if is_tile_unlocked(Vector2i(x, y)):
+				count += 1
+	return count
+
+
+func get_empty_unlocked_tile_count() -> int:
+	return maxi(0, get_unlocked_tile_count() - town_buildings.size())
+
+
+func find_nearest_empty_tile(near: Vector2i = Vector2i(10, 10)) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var best_dist := 999999
+	for y in range(TOWN_GRID_ROWS):
+		for x in range(TOWN_GRID_COLS):
+			var c := Vector2i(x, y)
+			if is_tile_unlocked(c) and get_tile(c).is_empty():
+				var d := absi(c.x - near.x) + absi(c.y - near.y)
+				if d < best_dist:
+					best_dist = d
+					best = c
+	return best
+
+
+func get_building_max_tier(btype: String) -> int:
+	var max_t: int = 0
+	for entry in town_buildings.values():
+		if typeof(entry) == TYPE_DICTIONARY:
+			var cell: Dictionary = entry
+			if str(cell.get("type", "")) == btype:
+				var t: int = int(cell.get("tier", 0))
+				if t > max_t:
+					max_t = t
+	return max_t
+
+
+func get_building_effective_power(btype: String) -> float:
+	## Option A: Only the highest-tier structure of each trade contributes combat power.
+	var max_t: int = clampi(get_building_max_tier(btype), 0, MAX_BUILDING_TIER)
+	return TIER_POWER[max_t]
+
+
+func get_building_total_power(btype: String) -> float:
+	return get_building_effective_power(btype)
+
+
+func is_tile_best_of_type(cell: Vector2i) -> bool:
+	var data := get_tile(cell)
+	if data.is_empty():
+		return false
+	var btype := str(data.get("type", ""))
+	var tier := int(data.get("tier", 0))
+	return tier > 0 and tier == get_building_max_tier(btype)
+
+
+func get_building_count(btype: String) -> int:
+	var count: int = 0
+	for entry in town_buildings.values():
+		if typeof(entry) == TYPE_DICTIONARY and str((entry as Dictionary).get("type", "")) == btype:
+			count += 1
+	return count
+
+
+func get_town_building_count() -> int:
+	return town_buildings.size()
+
+
+func get_town_liveliness_score() -> int:
+	var score: int = 0
+	for entry in town_buildings.values():
+		if typeof(entry) == TYPE_DICTIONARY:
+			var tier: int = clampi(int((entry as Dictionary).get("tier", 1)), 1, MAX_BUILDING_TIER)
+			score += 1 + tier
+	return score
+
+
+func get_town_prosperity_bonus() -> float:
+	## Extra buildings add capped Town Prosperity (max +25% Loot/XP) & liveliness without breaking combat.
+	var count := get_town_building_count()
+	if count <= 0:
+		return 0.0
+	var raw := float(maxi(0, count - 1)) * 0.02 + float(get_town_liveliness_score()) * 0.004
+	return minf(MAX_TOWN_PROSPERITY_BONUS, raw)
+
+
+func get_completed_t5_count() -> int:
+	var done: int = 0
+	for btype in VALID_BUILDING_IDS:
+		if get_building_max_tier(btype) >= MAX_BUILDING_TIER:
+			done += 1
+	return done
+
+
+func is_zone_complete() -> bool:
+	return get_completed_t5_count() >= VALID_BUILDING_IDS.size()
+
+
+func can_build_at_tile(btype: String, cell: Vector2i) -> bool:
+	if not VALID_BUILDING_IDS.has(btype):
+		return false
+	if not is_tile_unlocked(cell):
+		return false
+	if not get_tile(cell).is_empty():
+		return false
+	return relic_shards >= get_build_cost(btype)
+
+
+func build_at_tile(btype: String, cell: Vector2i) -> bool:
+	if not can_build_at_tile(btype, cell):
+		return false
+	var cost: int = get_build_cost(btype)
+	relic_shards -= cost
+	town_buildings[tile_key(cell)] = {"type": btype, "tier": 1}
+	save_data()
+	sanctuary_changed.emit()
+	currencies_changed.emit()
+	return true
+
+
+func can_merge_tiles(cell_a: Vector2i, cell_b: Vector2i) -> Dictionary:
+	if cell_a == cell_b:
+		return {"ok": false, "reason": "same_plot", "bp_cost": 0, "shard_cost": 0, "next_tier": 0}
+	if not is_tile_unlocked(cell_a) or not is_tile_unlocked(cell_b):
+		return {"ok": false, "reason": "locked", "bp_cost": 0, "shard_cost": 0, "next_tier": 0}
+	var a: Dictionary = get_tile(cell_a)
+	var b: Dictionary = get_tile(cell_b)
+	if a.is_empty() or b.is_empty():
+		return {"ok": false, "reason": "empty", "bp_cost": 0, "shard_cost": 0, "next_tier": 0}
+	var type_a: String = str(a.get("type", ""))
+	var type_b: String = str(b.get("type", ""))
+	if type_a != type_b or not VALID_BUILDING_IDS.has(type_a):
+		return {"ok": false, "reason": "mismatch_type", "bp_cost": 0, "shard_cost": 0, "next_tier": 0}
+	var tier_a: int = int(a.get("tier", 0))
+	var tier_b: int = int(b.get("tier", 0))
+	if tier_a != tier_b:
+		return {"ok": false, "reason": "mismatch_tier", "bp_cost": 0, "shard_cost": 0, "next_tier": 0}
+	if tier_a < 1 or tier_a >= MAX_BUILDING_TIER:
+		return {"ok": false, "reason": "max_tier", "bp_cost": 0, "shard_cost": 0, "next_tier": MAX_BUILDING_TIER}
+	var costs: Dictionary = get_merge_costs(tier_a)
+	var shard_cost: int = int(costs.get("shards", 0))
+	var bp_cost: int = int(costs.get("bp", 0))
+	var next_tier: int = tier_a + 1
+	var lack_bp := blueprints < bp_cost
+	var lack_shards := relic_shards < shard_cost
+	if lack_bp and lack_shards:
+		return {"ok": false, "reason": "insufficient_both", "bp_cost": bp_cost, "shard_cost": shard_cost, "next_tier": next_tier}
+	if lack_bp:
+		return {"ok": false, "reason": "insufficient_blueprints", "bp_cost": bp_cost, "shard_cost": shard_cost, "next_tier": next_tier}
+	if lack_shards:
+		return {"ok": false, "reason": "insufficient_shards", "bp_cost": bp_cost, "shard_cost": shard_cost, "next_tier": next_tier}
+	return {"ok": true, "reason": "", "bp_cost": bp_cost, "shard_cost": shard_cost, "next_tier": next_tier}
+
+
+func merge_tiles(cell_a: Vector2i, cell_b: Vector2i) -> Dictionary:
+	var check: Dictionary = can_merge_tiles(cell_a, cell_b)
+	if not bool(check.get("ok", false)):
+		return {
+			"ok": false,
+			"reason": str(check.get("reason", "invalid")),
+			"bp_cost": int(check.get("bp_cost", 0)),
+			"shard_cost": int(check.get("shard_cost", 0)),
+			"next_tier": int(check.get("next_tier", 0)),
+			"type": "",
+			"tier": 0,
+		}
+	var src: Dictionary = get_tile(cell_a)
+	var btype: String = str(src.get("type", ""))
+	var bp_cost: int = int(check.get("bp_cost", 0))
+	var shard_cost: int = int(check.get("shard_cost", 0))
+	var next_tier: int = int(check.get("next_tier", 2))
+	relic_shards -= shard_cost
+	blueprints -= bp_cost
+	town_buildings.erase(tile_key(cell_a))
+	town_buildings[tile_key(cell_b)] = {"type": btype, "tier": next_tier}
+	save_data()
+	sanctuary_changed.emit()
+	currencies_changed.emit()
+	return {"ok": true, "type": btype, "tier": next_tier, "bp_cost": bp_cost, "shard_cost": shard_cost}
+
+
+func move_tile(cell_a: Vector2i, cell_b: Vector2i) -> bool:
+	if cell_a == cell_b:
+		return false
+	if not is_tile_unlocked(cell_a) or not is_tile_unlocked(cell_b):
+		return false
+	var a: Dictionary = get_tile(cell_a)
+	var b: Dictionary = get_tile(cell_b)
+	if a.is_empty() or not b.is_empty():
+		return false
+	town_buildings[tile_key(cell_b)] = a.duplicate()
+	town_buildings.erase(tile_key(cell_a))
+	save_data()
+	sanctuary_changed.emit()
+	return true
+
+
+func get_salvage_refund_tile(cell: Vector2i) -> int:
+	if not is_tile_unlocked(cell):
+		return 0
+	var data: Dictionary = get_tile(cell)
+	if data.is_empty():
+		return 0
+	var btype: String = str(data.get("type", ""))
+	var tier: int = clampi(int(data.get("tier", 1)), 1, MAX_BUILDING_TIER)
+	var def: Dictionary = get_building_def(btype)
+	var base_cost: int = int(def.get("base_cost", 45))
+	var raw_refund: int = int(round(float(base_cost) * 0.45 * pow(2.0, float(tier - 1))))
+	return mini(raw_refund, base_cost * 5)
+
+
+func salvage_tile(cell: Vector2i) -> int:
+	var refund: int = get_salvage_refund_tile(cell)
+	if refund <= 0:
+		return 0
+	town_buildings.erase(tile_key(cell))
+	relic_shards += refund
+	save_data()
+	sanctuary_changed.emit()
+	currencies_changed.emit()
+	return refund
+
+
+func find_matching_twin_tiles(cell: Vector2i) -> Array[Vector2i]:
+	var twins: Array[Vector2i] = []
+	if not is_tile_unlocked(cell):
+		return twins
+	var src: Dictionary = get_tile(cell)
+	if src.is_empty():
+		return twins
+	var btype: String = str(src.get("type", ""))
+	var tier: int = int(src.get("tier", 0))
+	if tier < 1 or tier >= MAX_BUILDING_TIER:
+		return twins
+	for key in town_buildings.keys():
+		var other_cell := parse_tile_key(str(key))
+		if other_cell == cell or not is_tile_unlocked(other_cell):
+			continue
+		var other: Dictionary = get_tile(other_cell)
+		if not other.is_empty() and str(other.get("type", "")) == btype and int(other.get("tier", 0)) == tier:
+			twins.append(other_cell)
+	return twins
+
+
+func has_any_mergeable_pair() -> bool:
+	var keys := town_buildings.keys()
+	for i in range(keys.size()):
+		var ca := parse_tile_key(str(keys[i]))
+		if not is_tile_unlocked(ca):
+			continue
+		for j in range(i + 1, keys.size()):
+			var cb := parse_tile_key(str(keys[j]))
+			if not is_tile_unlocked(cb):
+				continue
+			if bool(can_merge_tiles(ca, cb).get("ok", false)):
+				return true
+	return false
+
+
+func can_afford_any_action() -> bool:
+	if has_any_mergeable_pair():
+		return true
+	if get_empty_unlocked_tile_count() > 0:
+		for btype in VALID_BUILDING_IDS:
+			if relic_shards >= get_build_cost(btype):
+				return true
+	return false
+
+
+# ------------------------------------------------------------------------------
+# Legacy 4x4 Plot Helpers (Mapped to Center Courtyard for Backward Compatibility)
+# ------------------------------------------------------------------------------
+
+func _legacy_idx_to_tile(idx: int) -> Vector2i:
+	return Vector2i(8 + (idx % GRID_COLS), 8 + (idx / GRID_COLS))
+
+
+func is_valid_plot(idx: int) -> bool:
+	return idx >= 0 and idx < GRID_SIZE
+
+
+func is_plot_unlocked(idx: int) -> bool:
+	return is_valid_plot(idx) and is_tile_unlocked(_legacy_idx_to_tile(idx))
+
+
+func get_plot(idx: int) -> Dictionary:
+	return get_tile(_legacy_idx_to_tile(idx)) if is_valid_plot(idx) else {}
+
+
+func get_unlocked_plot_count() -> int:
+	return get_unlocked_tile_count()
+
+
+func get_empty_unlocked_plot_count() -> int:
+	return get_empty_unlocked_tile_count()
+
+
+# ------------------------------------------------------------------------------
+# Dynamic Town Stat & Unlock Getters (Option A: Best Tier Counts + Capped Prosperity)
+# ------------------------------------------------------------------------------
+
 func get_damage_bonus() -> float:
-	return float(upgrades.get("damage", 0)) * 0.15
+	return get_building_effective_power("forge") * 0.08
 
 
 func get_ram_bonus() -> float:
-	return float(upgrades.get("ram", 0)) * 0.18
-
-
-func get_max_hp_bonus() -> int:
-	return int(upgrades.get("max_hp", 0))
+	return get_building_effective_power("forge") * 0.05 + get_building_effective_power("tavern") * 0.06
 
 
 func get_crit_chance() -> float:
-	return float(upgrades.get("crit", 0)) * 0.07
+	return minf(0.30, get_building_effective_power("forge") * 0.02)
 
 
 func get_crit_damage_bonus() -> float:
-	return float(upgrades.get("crit", 0)) * 0.12
+	return get_building_effective_power("forge") * 0.04
+
+
+func get_status_potency_bonus() -> float:
+	return get_building_effective_power("apothecary") * 0.05
+
+
+func get_max_rune_slots() -> int:
+	return 3 + (1 if get_building_max_tier("apothecary") >= 3 else 0) + (1 if get_building_max_tier("apothecary") >= 5 else 0)
+
+
+func are_rare_runes_unlocked() -> bool:
+	return get_building_max_tier("apothecary") >= 3
+
+
+func are_apex_hybrids_unlocked() -> bool:
+	return get_building_max_tier("apothecary") >= 4
+
+
+func get_max_hp_bonus() -> int:
+	var bakery_hp := int(floorf(sqrt(get_building_effective_power("bakery") * 1.4)))
+	var church_hp := (1 if get_building_max_tier("church") >= 3 else 0) + (1 if get_building_max_tier("church") >= 5 else 0)
+	return bakery_hp + church_hp
+
+
+func get_boss_heal_bonus() -> int:
+	return (1 if get_building_max_tier("bakery") >= 2 else 0) + (1 if get_building_max_tier("bakery") >= 4 else 0)
+
+
+func has_blood_shield_perk() -> bool:
+	return get_building_max_tier("church") >= 4
+
+
+func get_war_hall_mastery_tier() -> int:
+	return get_building_max_tier("tavern")
+
+
+func get_max_passive_slots() -> int:
+	return 2 + (1 if get_building_max_tier("market") >= 2 else 0) + (1 if get_building_max_tier("market") >= 3 else 0)
+
+
+func is_codex_unlocked() -> bool:
+	return true
+
+
+func get_starting_rerolls() -> int:
+	return 1 + (1 if get_building_max_tier("market") >= 1 else 0) + (1 if get_building_max_tier("market") >= 3 else 0)
+
+
+func get_starting_banishes() -> int:
+	return (1 if get_building_max_tier("market") >= 2 else 0) + (1 if get_building_max_tier("market") >= 4 else 0)
 
 
 func get_greed_multiplier() -> float:
-	return 1.0 + float(upgrades.get("greed", 0)) * 0.20
+	return 1.0 + get_building_effective_power("market") * 0.03 + get_town_prosperity_bonus()
+
+
+func get_elite_blueprint_chance() -> float:
+	return 0.10 + (0.06 if get_building_max_tier("market") >= 3 else 0.0)
 
 
 func get_focus_bonus() -> float:
-	return float(upgrades.get("focus", 0)) * 0.25
+	return 0.30 if get_building_max_tier("tavern") >= 4 else 0.0
+
+
+func get_focus_recharge_bonus() -> float:
+	var t := get_building_max_tier("church")
+	if t >= 4:
+		return 0.28
+	if t >= 2:
+		return 0.15
+	return 0.0
 
 
 func get_magnet_bonus() -> float:
-	return float(upgrades.get("magnet", 0)) * 12.0 + float(upgrades.get("focus", 0)) * 14.0
+	return get_building_effective_power("bakery") * 2.5
 
+
+# ------------------------------------------------------------------------------
+# Currencies & Run Tracking
+# ------------------------------------------------------------------------------
+
+func add_relic_shards(amount: int) -> void:
+	if amount <= 0:
+		return
+	relic_shards += amount
+	save_data()
+	currencies_changed.emit()
+
+
+func add_blueprints(amount: int) -> void:
+	if amount <= 0:
+		return
+	blueprints += amount
+	save_data()
+	currencies_changed.emit()
+
+
+func add_grimoires(amount: int) -> void:
+	if amount <= 0:
+		return
+	grimoires += amount
+	save_data()
+
+
+func record_run_result(wave_reached: int) -> void:
+	total_runs += 1
+	var unlocked_before: int = get_unlocked_tile_count()
+	if wave_reached > best_wave:
+		best_wave = wave_reached
+	save_data()
+	if get_unlocked_tile_count() != unlocked_before:
+		sanctuary_changed.emit()
+
+
+# ------------------------------------------------------------------------------
+# Legacy Blood Forge Compatibility Shims
+# ------------------------------------------------------------------------------
 
 func get_upgrade_level(upgrade_id: String) -> int:
 	return int(upgrades.get(upgrade_id, 0))
@@ -70,42 +742,42 @@ func get_upgrade_defs() -> Array[Dictionary]:
 		{
 			"id": "damage",
 			"name": "FORGED EDGE",
-			"desc": "+15% Weapon Damage",
+			"desc": "+8% Weapon Damage per Blacksmith Power",
 			"value_fmt": "+%d%% DMG" % int(round(get_damage_bonus() * 100.0)),
 			"color": Color(0.92, 0.36, 0.22),
 		},
 		{
 			"id": "ram",
 			"name": "IRON IMPACT",
-			"desc": "+18% Dash Ram Damage",
+			"desc": "Dash Ram from Blacksmith & Tavern",
 			"value_fmt": "+%d%% RAM" % int(round(get_ram_bonus() * 100.0)),
 			"color": Color(0.95, 0.62, 0.22),
 		},
 		{
 			"id": "max_hp",
-			"name": "BLOOD VITALITY",
-			"desc": "+1 Starting Max HP",
+			"name": "HEARTY RATIONS",
+			"desc": "Starting Max HP from Bakery & Church",
 			"value_fmt": "+%d HP" % get_max_hp_bonus(),
 			"color": Color(0.86, 0.22, 0.28),
 		},
 		{
 			"id": "crit",
 			"name": "EXECUTIONER",
-			"desc": "+7% Crit Chance, +12% Crit DMG",
+			"desc": "Crit Chance & DMG from Blacksmith",
 			"value_fmt": "%d%% CRIT" % int(round(get_crit_chance() * 100.0)),
 			"color": Color(0.96, 0.78, 0.28),
 		},
 		{
 			"id": "greed",
-			"name": "RELIC GREED",
-			"desc": "+20% Shards & XP Earned",
+			"name": "TOWN PROSPERITY",
+			"desc": "Loot & XP from Market + Town Liveliness",
 			"value_fmt": "+%d%% LOOT" % int(round((get_greed_multiplier() - 1.0) * 100.0)),
 			"color": Color(0.72, 0.56, 0.94),
 		},
 		{
 			"id": "focus",
-			"name": "CHRONOS EYE",
-			"desc": "+0.25s Aim Focus & +14px Magnet",
+			"name": "TAVERN REFLEX",
+			"desc": "+0.30s Aim Focus at Tavern T4",
 			"value_fmt": "+%.2fs" % get_focus_bonus(),
 			"color": Color(0.42, 0.80, 0.90),
 		},
@@ -124,37 +796,30 @@ func buy_upgrade(upgrade_id: String) -> bool:
 	relic_shards -= cost
 	upgrades[upgrade_id] = lv + 1
 	save_data()
+	currencies_changed.emit()
 	return true
 
 
-func add_relic_shards(amount: int) -> void:
-	if amount <= 0:
-		return
-	relic_shards += amount
-	save_data()
-
-
-func add_grimoires(amount: int) -> void:
-	if amount <= 0:
-		return
-	grimoires += amount
-	save_data()
-
-
-func record_run_result(wave_reached: int) -> void:
-	total_runs += 1
-	if wave_reached > best_wave:
-		best_wave = wave_reached
-	save_data()
-
+# ------------------------------------------------------------------------------
+# Persistence (save_version = 3 with graceful v2 -> v3 migration)
+# ------------------------------------------------------------------------------
 
 func save_data() -> void:
+	zones_data[active_zone_id] = {
+		"buildings": town_buildings.duplicate(true),
+		"completed": is_zone_complete(),
+	}
 	var payload := {
+		"save_version": SAVE_VERSION,
 		"relic_shards": relic_shards,
+		"blueprints": blueprints,
 		"grimoires": grimoires,
 		"selected_hero_id": selected_hero_id,
 		"best_wave": best_wave,
 		"total_runs": total_runs,
+		"active_zone_id": active_zone_id,
+		"unlocked_zones": unlocked_zones,
+		"zones_data": zones_data,
 		"upgrades": upgrades,
 	}
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -165,6 +830,7 @@ func save_data() -> void:
 
 
 func load_data() -> void:
+	_init_empty_town()
 	if not FileAccess.file_exists(SAVE_PATH):
 		return
 	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
@@ -176,14 +842,73 @@ func load_data() -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var data: Dictionary = parsed
-	relic_shards = int(data.get("relic_shards", 0))
-	grimoires = int(data.get("grimoires", 0))
+	var loaded_version: int = int(data.get("save_version", 1))
+	relic_shards = maxi(0, int(data.get("relic_shards", 0)))
+	blueprints = maxi(0, int(data.get("blueprints", 0)))
+	grimoires = maxi(0, int(data.get("grimoires", 0)))
 	selected_hero_id = str(data.get("selected_hero_id", "kip"))
 	if selected_hero_id != "kip" and selected_hero_id != "bramble":
 		selected_hero_id = "kip"
-	best_wave = int(data.get("best_wave", 0))
-	total_runs = int(data.get("total_runs", 0))
+	best_wave = maxi(0, int(data.get("best_wave", 0)))
+	total_runs = maxi(0, int(data.get("total_runs", 0)))
+
 	var loaded_upgrades: Variant = data.get("upgrades", {})
 	if typeof(loaded_upgrades) == TYPE_DICTIONARY:
+		var up_dict: Dictionary = loaded_upgrades
 		for key in upgrades.keys():
-			upgrades[key] = clampi(int(loaded_upgrades.get(key, 0)), 0, MAX_UPGRADE_LEVEL)
+			upgrades[key] = clampi(int(up_dict.get(key, 0)), 0, MAX_UPGRADE_LEVEL)
+
+	if loaded_version >= 3:
+		active_zone_id = str(data.get("active_zone_id", "zone_1"))
+		if active_zone_id.is_empty():
+			active_zone_id = "zone_1"
+		var raw_uz: Variant = data.get("unlocked_zones", ["zone_1"])
+		if typeof(raw_uz) == TYPE_ARRAY:
+			unlocked_zones.clear()
+			for z in (raw_uz as Array):
+				unlocked_zones.append(str(z))
+			if not unlocked_zones.has("zone_1"):
+				unlocked_zones.insert(0, "zone_1")
+
+		var raw_zd: Variant = data.get("zones_data", {})
+		if typeof(raw_zd) == TYPE_DICTIONARY:
+			zones_data = (raw_zd as Dictionary).duplicate(true)
+		var active_entry: Variant = zones_data.get(active_zone_id, {})
+		if typeof(active_entry) == TYPE_DICTIONARY:
+			var raw_bldgs: Variant = (active_entry as Dictionary).get("buildings", {})
+			if typeof(raw_bldgs) == TYPE_DICTIONARY:
+				for k in (raw_bldgs as Dictionary).keys():
+					var cell := parse_tile_key(str(k))
+					if not is_valid_tile(cell):
+						continue
+					var val: Variant = (raw_bldgs as Dictionary)[k]
+					if typeof(val) == TYPE_DICTIONARY:
+						var btype := _normalize_building_id(str((val as Dictionary).get("type", "")))
+						var tier := clampi(int((val as Dictionary).get("tier", 0)), 0, MAX_BUILDING_TIER)
+						if VALID_BUILDING_IDS.has(btype) and tier >= 1:
+							town_buildings[tile_key(cell)] = {"type": btype, "tier": tier}
+	elif loaded_version == 2:
+		# Migrate 4x4 sanctuary_grid into center of 20x20 grid (x: 8..11, y: 8..11) and remap old IDs
+		var raw_grid: Variant = data.get("sanctuary_grid", [])
+		if typeof(raw_grid) == TYPE_ARRAY:
+			var arr: Array = raw_grid
+			for i in range(mini(GRID_SIZE, arr.size())):
+				var entry: Variant = arr[i]
+				if typeof(entry) == TYPE_DICTIONARY:
+					var cell_dict: Dictionary = entry
+					var btype := _normalize_building_id(str(cell_dict.get("type", "")))
+					var tier := clampi(int(cell_dict.get("tier", 0)), 0, MAX_BUILDING_TIER)
+					if VALID_BUILDING_IDS.has(btype) and tier >= 1:
+						var dest := _legacy_idx_to_tile(i)
+						town_buildings[tile_key(dest)] = {"type": btype, "tier": tier}
+		save_data()
+	else:
+		save_data()
+
+
+func _normalize_building_id(raw_id: String) -> String:
+	if VALID_BUILDING_IDS.has(raw_id):
+		return raw_id
+	if LEGACY_BUILDING_MAP.has(raw_id):
+		return str(LEGACY_BUILDING_MAP[raw_id])
+	return ""

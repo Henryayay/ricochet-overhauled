@@ -6,7 +6,7 @@ extends Node2D
 
 const PLAYER_START_POS := Vector2(180.0, 490.0)
 const FOCUS_FADE_SPEED := 12.5 # ~80ms smooth fade-in / fade-out
-const FORGE_OVERLAY_SCRIPT := preload("res://src/ui/forge_overlay.gd")
+const SANCTUARY_OVERLAY_SCRIPT := preload("res://src/ui/sanctuary_overlay.gd")
 
 @onready var camera: Camera2D = $Camera2D
 @onready var arena: Node2D = $Sector1Dungeon
@@ -26,7 +26,7 @@ var _is_paused_manual: bool = false
 var _is_summary_open: bool = false
 var _vignette_intensity: float = 0.0
 var _last_ticks_usec: int = 0
-var _forge_overlay: CanvasLayer = null
+var _sanctuary_overlay: CanvasLayer = null
 
 
 func _ready() -> void:
@@ -59,15 +59,15 @@ func _ready() -> void:
 		if not player.is_connected("brake_fired", _on_player_brake_fired):
 			player.connect("brake_fired", _on_player_brake_fired)
 
-	# 5. Wire UI Overlay Signals & Blood Forge Permanent Upgrade Shop
-	_forge_overlay = FORGE_OVERLAY_SCRIPT.new()
-	_forge_overlay.name = "ForgeOverlay"
-	add_child(_forge_overlay)
-	_forge_overlay.connect("forge_closed", _on_forge_closed)
-	_forge_overlay.connect("upgrade_purchased", _on_forge_upgrade_purchased)
+	# 5. Wire UI Overlay Signals & Crypt Sanctuary 4x4 Merge Builder
+	_sanctuary_overlay = SANCTUARY_OVERLAY_SCRIPT.new()
+	_sanctuary_overlay.name = "SanctuaryOverlay"
+	add_child(_sanctuary_overlay)
+	_sanctuary_overlay.connect("sanctuary_closed", _on_sanctuary_closed)
+	_sanctuary_overlay.connect("sanctuary_updated", _on_sanctuary_updated)
 
 	title_overlay.launch_requested.connect(_start_new_run)
-	title_overlay.forge_requested.connect(_open_forge)
+	title_overlay.forge_requested.connect(_open_sanctuary)
 	combat_hud.pause_toggled.connect(_toggle_pause)
 	combat_hud.debug_toggle_requested.connect(func() -> void: debug_panel.toggle_panel())
 	combat_hud.restart_requested.connect(func() -> void: _start_new_run(RunManager.current_hero_id))
@@ -77,7 +77,7 @@ func _ready() -> void:
 	draft_overlay.draft_closed.connect(_on_draft_closed)
 
 	run_summary_overlay.descend_deeper_requested.connect(_descend_deeper)
-	run_summary_overlay.forge_requested.connect(_open_forge)
+	run_summary_overlay.forge_requested.connect(_open_sanctuary)
 	run_summary_overlay.play_again_requested.connect(func() -> void: _start_new_run(RunManager.current_hero_id))
 	run_summary_overlay.change_hero_requested.connect(_return_to_title)
 
@@ -122,20 +122,20 @@ func _toggle_pause() -> void:
 	_sync_pause_state()
 
 
-func _open_forge() -> void:
-	if _forge_overlay != null and _forge_overlay.has_method("open_forge"):
-		_forge_overlay.call("open_forge")
+func _open_sanctuary() -> void:
+	if _sanctuary_overlay != null and _sanctuary_overlay.has_method("open_sanctuary"):
+		_sanctuary_overlay.call("open_sanctuary")
 
 
-func _on_forge_upgrade_purchased(_upgrade_id: String, _new_level: int) -> void:
+func _on_sanctuary_updated() -> void:
 	if title_overlay != null and title_overlay.has_method("refresh_meta_display"):
 		title_overlay.call("refresh_meta_display")
 	if run_summary_overlay != null and run_summary_overlay.has_method("refresh_shard_display"):
 		run_summary_overlay.call("refresh_shard_display")
 
 
-func _on_forge_closed() -> void:
-	_on_forge_upgrade_purchased("", 0)
+func _on_sanctuary_closed() -> void:
+	_on_sanctuary_updated()
 
 
 func _on_draft_closed() -> void:
@@ -220,8 +220,11 @@ func _descend_deeper() -> void:
 	run_summary_overlay.visible = false
 
 	# Clear stray enemy bullets & temp bumpers before Wave 11 Abyss begins
-	if arena != null and arena.has_method("clear_temp_bumpers"):
-		arena.clear_temp_bumpers()
+	if arena != null:
+		if arena.has_method("clear_temp_bumpers"):
+			arena.clear_temp_bumpers()
+		if arena.has_method("clear_floor_props"):
+			arena.clear_floor_props()
 	for b in get_tree().get_nodes_in_group("enemy_projectiles"):
 		if is_instance_valid(b):
 			b.queue_free()
@@ -248,6 +251,7 @@ func _on_run_ended(victory: bool, wave_reached: int, run_shards: int, run_grimoi
 		"bank_kills": RunManager.bank_shot_kills,
 		"fusions_triggered": RunManager.fusions_triggered,
 		"run_shards": run_shards,
+		"run_blueprints": RunManager.run_blueprints,
 		"run_grimoires": run_grimoires,
 		"is_endless": RunManager.is_endless,
 		"hero_name": hero.display_name if hero != null else RunManager.current_hero_id.capitalize(),
@@ -315,8 +319,11 @@ func _on_debug_command(cmd: String, arg: Variant) -> void:
 
 
 func _clear_arena_entities() -> void:
-	if arena != null and arena.has_method("clear_temp_bumpers"):
-		arena.clear_temp_bumpers()
+	if arena != null:
+		if arena.has_method("clear_temp_bumpers"):
+			arena.clear_temp_bumpers()
+		if arena.has_method("clear_floor_props"):
+			arena.clear_floor_props()
 	if wave_spawner != null:
 		if wave_spawner.has_method("reset"):
 			wave_spawner.reset()

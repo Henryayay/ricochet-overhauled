@@ -4,6 +4,12 @@ extends Node
 const TOTAL_SECTOR_WAVES := 10
 const BREATHER_DURATION := 1.2
 const VICTORY_DELAY := 1.35
+const ELITE_AFFIXES: Array[String] = ["armored", "teleporter", "splitter", "enraging", "bullet_wall"]
+const LAYOUT_POOL: Array[String] = ["twin_pillars", "diamond_vault", "funnel_gates", "cross_bastion", "prism_triad"]
+const THEME_POOL: Array[String] = ["swarm_tide", "phalanx_march", "crossfire_gallery", "minefield_crypt", "elite_vanguard"]
+const EVENT_POOL: Array[String] = ["gilded_swarm", "blood_moon", "cursed_altar"]
+const SPECIAL_EVENT_CHANCE := 0.22
+const SPECIAL_EVENT_COOLDOWN := 2
 
 var current_wave: int = 0
 var total_waves: int = TOTAL_SECTOR_WAVES
@@ -21,6 +27,17 @@ var _awaiting_next_wave: bool = false
 var _breather_timer: float = 0.0
 var _awaiting_victory_end: bool = false
 var _victory_timer: float = 0.0
+var _affix_cycle_idx: int = 0
+
+var _layout_bag: Array[String] = []
+var _theme_bag: Array[String] = []
+var _event_bag: Array[String] = []
+var _last_layout_id: String = ""
+var _last_theme_id: String = ""
+var _current_layout_id: String = "classic_crypt"
+var _current_theme_id: String = "warm_up"
+var _current_event_id: String = ""
+var _floors_since_event: int = 99
 
 
 func setup(arena: Node, entities_root: Node, player: Node) -> void:
@@ -42,6 +59,28 @@ func reset() -> void:
 	_breather_timer = 0.0
 	_awaiting_victory_end = false
 	_victory_timer = 0.0
+	_affix_cycle_idx = randi() % ELITE_AFFIXES.size()
+	_layout_bag.clear()
+	_theme_bag.clear()
+	_event_bag.clear()
+	_last_layout_id = ""
+	_last_theme_id = ""
+	_current_layout_id = "classic_crypt"
+	_current_theme_id = "warm_up"
+	_current_event_id = ""
+	_floors_since_event = 99
+
+
+func get_current_layout_id() -> String:
+	return _current_layout_id
+
+
+func get_current_theme_id() -> String:
+	return _current_theme_id
+
+
+func get_current_event_id() -> String:
+	return _current_event_id
 
 
 func stop_spawning() -> void:
@@ -62,11 +101,51 @@ func start_wave(wave_num: int) -> void:
 
 	RunManager.current_wave = current_wave
 	RunManager.is_endless = true
+	RunManager.active_floor_event = ""
+	RunManager.floor_loot_multiplier = 1.0
 
-	if _arena != null and _arena.has_method("clear_temp_bumpers") and (current_wave % 5 == 0):
-		_arena.call("clear_temp_bumpers")
+	if _arena != null:
+		if _arena.has_method("clear_floor_props"):
+			_arena.call("clear_floor_props")
+		if _arena.has_method("clear_temp_bumpers") and (current_wave % 5 == 0):
+			_arena.call("clear_temp_bumpers")
+
+	# 1. Roll Arena Layout, Wave Theme & rare Special Floor Event via shuffled bags
+	var is_boss_floor := (current_wave % 5 == 0)
+	if current_wave <= 1 or is_boss_floor:
+		_current_layout_id = "classic_crypt"
+	else:
+		_current_layout_id = _draw_bag_pick(_layout_bag, LAYOUT_POOL, _last_layout_id)
+		_last_layout_id = _current_layout_id
+
+	var layout_name := _get_layout_display_name(_current_layout_id)
+	if _arena != null and _arena.has_method("apply_arena_layout"):
+		layout_name = str(_arena.call("apply_arena_layout", _current_layout_id))
+
+	if current_wave <= 1:
+		_current_theme_id = "warm_up"
+	elif current_wave % 10 == 0:
+		_current_theme_id = "sector_boss"
+	elif current_wave % 5 == 0:
+		_current_theme_id = "mini_boss"
+	else:
+		var eligible := _get_eligible_themes(current_wave)
+		_current_theme_id = _draw_bag_pick(_theme_bag, THEME_POOL, _last_theme_id, eligible)
+		_last_theme_id = _current_theme_id
+	var theme_name := _get_theme_display_name(_current_theme_id)
+
+	_current_event_id = ""
+	if current_wave >= 3 and not is_boss_floor and _floors_since_event >= SPECIAL_EVENT_COOLDOWN and randf() < SPECIAL_EVENT_CHANCE:
+		_current_event_id = _draw_bag_pick(_event_bag, EVENT_POOL, "")
+		_floors_since_event = 0
+	else:
+		_floors_since_event += 1
+	var event_title := _get_event_display_title(_current_event_id)
+
+	_apply_floor_event(_current_event_id)
 
 	RunManager.wave_started.emit(current_wave, 0, true)
+	RunManager.floor_modifiers_changed.emit(current_wave, layout_name, theme_name, _current_event_id, event_title)
 
 	var plan := _build_wave_plan(current_wave)
 	if not plan.is_empty():
@@ -75,6 +154,9 @@ func start_wave(wave_num: int) -> void:
 		_subwaves = plan
 		if not _subwaves.is_empty():
 			_subwave_timer = float(_subwaves[0].get("delay", 5.5))
+
+	if _current_event_id == "gilded_swarm":
+		_spawn_gilded_bat_swarm(5)
 
 
 func skip_to_wave(wave_num: int) -> void:
@@ -190,16 +272,19 @@ func _on_wave_cleared() -> void:
 				else:
 					b.queue_free()
 
-	# Award wave-clear Relic Shards so every single floor fuels permanent upgrades!
-	var clear_bonus := 6 + current_wave * 2
+	# Award modest wave-clear Relic Shards (tight grind curve rewards pushing deep)
+	var clear_bonus := 3 + current_wave
 	RunManager.add_run_shards(clear_bonus)
 
 	# Seamless endless descent: clearing a major Boss floor (W10, W20, W30...) heals & surges onward!
 	if current_wave % 10 == 0:
+		var boss_heal := 2
+		if MetaManager != null and MetaManager.has_method("get_boss_heal_bonus"):
+			boss_heal += int(MetaManager.call("get_boss_heal_bonus"))
 		if is_instance_valid(_player) and _player.has_method("heal"):
-			_player.call("heal", 2)
+			_player.call("heal", boss_heal)
 		if VFXManager != null and VFXManager.has_method("spawn_damage_number") and is_instance_valid(_player):
-			VFXManager.spawn_damage_number(_player.global_position + Vector2(0, -28), "DEPTH %d CLEARED! +2 HP" % current_wave, Color(1.0, 0.78, 0.28), true)
+			VFXManager.spawn_damage_number(_player.global_position + Vector2(0, -28), "DEPTH %d CLEARED! +%d HP" % [current_wave, boss_heal], Color(1.0, 0.78, 0.28), true)
 
 	_awaiting_next_wave = true
 	_breather_timer = BREATHER_DURATION
@@ -210,108 +295,235 @@ func _on_enemy_died(enemy: BaseEnemy, _world_pos: Vector2, _was_bank_kill: bool)
 
 
 func _build_wave_plan(wave: int) -> Array[Dictionary]:
-	match wave:
-		1:
-			# W1: Shadow Bats + 2 Shield-Slimes (teaches bank shots & swarmer slicing immediately!)
-			return [
-				{"entries": [{"type": "bat_v", "count": 4}, {"type": "shield_slime", "count": 2}]},
-				{"delay": 6.5, "trigger_at_alive": 1, "entries": [{"type": "bat_v", "count": 4}, {"type": "shield_slime", "count": 1}]},
-			]
-		2:
-			# W2: Shield-Slimes + Sleepy Rune Totem + Bats (introduces mid-room bumper bounces!)
-			return [
-				{"entries": [{"type": "rune_totem", "count": 1}, {"type": "shield_slime", "count": 2}, {"type": "bat_v", "count": 4}]},
-				{"delay": 6.8, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": 5}, {"type": "shield_slime", "count": 2}]},
-			]
-		3:
-			# W3: Lantern-Eyes + Shield-Slimes + Puffer-Shroom (introduces dodging & no-ram hazard!)
-			return [
-				{"entries": [{"type": "lantern_eye", "count": 2}, {"type": "shield_slime", "count": 2}, {"type": "puffer_shroom", "count": 1}]},
-				{"delay": 6.8, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": 5}, {"type": "puffer_shroom", "count": 1}, {"type": "lantern_eye", "count": 1}]},
-			]
-		4:
-			# W4: Spicy crossfire mix — first skill-check pressure!
-			return [
-				{"entries": [{"type": "shield_slime", "count": 2}, {"type": "rune_totem", "count": 1}, {"type": "lantern_eye", "count": 2}, {"type": "puffer_shroom", "count": 1}]},
-				{"delay": 7.0, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": 6}, {"type": "shield_slime", "count": 2}, {"type": "puffer_shroom", "count": 2}, {"type": "lantern_eye", "count": 1}]},
-			]
-		5:
-			# W5: Giant Royal Shield-Slime Mini-Boss + escorts (GUARANTEED Fusion Core + Grimoire!)
-			return [
-				{"entries": [{"type": "royal_slime", "count": 1}, {"type": "bat_v", "count": 2}]},
-			]
-		6:
-			# W6: Layered shield + sniper + totem combos
-			return [
-				{"entries": [{"type": "rune_totem", "count": 2}, {"type": "shield_slime", "count": 3}, {"type": "lantern_eye", "count": 2}]},
-				{"delay": 7.2, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": 6}, {"type": "puffer_shroom", "count": 2}, {"type": "lantern_eye", "count": 2}, {"type": "shield_slime", "count": 1}]},
-			]
-		7:
-			# W7: Precision ricochet gauntlet
-			return [
-				{"entries": [{"type": "shield_slime", "count": 3}, {"type": "puffer_shroom", "count": 2}, {"type": "lantern_eye", "count": 2}, {"type": "rune_totem", "count": 1}]},
-				{"delay": 7.2, "trigger_at_alive": 3, "entries": [{"type": "bat_v", "count": 8}, {"type": "shield_slime", "count": 2}, {"type": "lantern_eye", "count": 2}, {"type": "rune_totem", "count": 1}]},
-			]
-		8:
-			# W8: Power-fantasy swarm surge + Bonus Fusion Core Elite!
-			return [
-				{"entries": [{"type": "bat_v", "count": 10}, {"type": "rune_totem", "count": 2}, {"type": "elite_shield_slime", "count": 1}]},
-				{"delay": 6.5, "trigger_at_alive": 3, "entries": [{"type": "bat_v", "count": 8}, {"type": "lantern_eye", "count": 2}, {"type": "puffer_shroom", "count": 2}, {"type": "shield_slime", "count": 2}]},
-			]
-		9:
-			# W9: Exhilarating high-density pre-boss crescendo!
-			return [
-				{"entries": [{"type": "bat_v", "count": 10}, {"type": "shield_slime", "count": 3}, {"type": "rune_totem", "count": 2}, {"type": "lantern_eye", "count": 2}, {"type": "puffer_shroom", "count": 2}]},
-				{"delay": 6.5, "trigger_at_alive": 4, "entries": [{"type": "bat_v", "count": 12}, {"type": "lantern_eye", "count": 3}, {"type": "puffer_shroom", "count": 2}, {"type": "shield_slime", "count": 2}]},
-			]
-		10:
-			# W10: Sector Boss — The Runic Crystal Warden!
-			return [
-				{"entries": [{"type": "crystal_warden", "count": 1}]},
-			]
-		_:
-			return _build_endless_wave_plan(wave)
-
-
-func _build_endless_wave_plan(wave: int) -> Array[Dictionary]:
-	var depth := wave - total_waves # 1, 2, 3...
-	# Every 10th wave (20, 30...): Endless Crystal Warden Boss!
-	if wave % 10 == 0:
+	if wave <= 1:
+		# W1: Warm-up (Shadow Bats + Shield-Slimes)
 		return [
-			{"entries": [{"type": "crystal_warden", "count": 1}, {"type": "bat_v", "count": 4}]},
+			{"entries": [{"type": "bat_v", "count": 4}, {"type": "shield_slime", "count": 2}]},
+			{"delay": 6.5, "trigger_at_alive": 1, "entries": [{"type": "bat_v", "count": 4}, {"type": "shield_slime", "count": 1}]},
 		]
-	# Every 5th wave (15, 25...): Endless Royal Shield-Slime Mini-Boss + heavy escorts (drops Fusion Core!)
-	if wave % 5 == 0:
+	if wave == 5:
+		# W5: Royal Slime Mini-Boss + escorts (GUARANTEED Fusion Core + Blueprint)
 		return [
-			{"entries": [{"type": "royal_slime", "count": 1}, {"type": "rune_totem", "count": 1}, {"type": "lantern_eye", "count": 2}]},
-			{"delay": 7.5, "trigger_at_alive": 2, "entries": [{"type": "bat_v", "count": mini(6 + depth, 14)}, {"type": "puffer_shroom", "count": 2}]},
+			{"entries": [{"type": "royal_slime", "count": 1}, {"type": "bat_v", "count": 3}, {"type": "lantern_eye", "count": 1}]},
 		]
+	if wave == 10:
+		# W10: Sector Boss — The Obsidian Warden
+		return [
+			{"entries": [{"type": "crystal_warden", "count": 1}]},
+		]
+	if wave > 10 and wave % 10 == 0:
+		return [
+			{"entries": [{"type": "crystal_warden", "count": 1}, {"type": "bat_v", "count": 5}]},
+		]
+	if wave > 10 and wave % 5 == 0:
+		var depth_boss := wave - total_waves
+		return [
+			{"entries": [{"type": "royal_slime", "count": 1}, {"type": "rune_totem", "count": 1}, {"type": "lantern_eye", "count": 1, "elite": true}, {"type": "lantern_eye", "count": 1}]},
+			{"delay": 5.5, "trigger_at_alive": 3, "entries": [{"type": "bat_v", "count": mini(7 + depth_boss, 14)}, {"type": "puffer_shroom", "count": 2}]},
+		]
+	return _build_themed_wave_plan(wave, _current_theme_id)
 
-	var bat_count := mini(8 + depth * 2, 16)
-	var slime_count := mini(2 + int(floorf(float(depth) * 0.5)), 5)
-	var totem_count := mini(1 + int(floorf(float(depth) / 3.0)), 3)
-	var sniper_count := mini(2 + int(floorf(float(depth) / 3.0)), 4)
-	var shroom_count := mini(1 + int(floorf(float(depth) * 0.5)), 4)
 
-	var sub_a_entries: Array = [
-		{"type": "bat_v", "count": bat_count},
-		{"type": "shield_slime", "count": slime_count},
-		{"type": "rune_totem", "count": totem_count},
-	]
-	if depth % 3 == 0:
-		sub_a_entries.append({"type": "elite_shield_slime", "count": 1})
+func _build_themed_wave_plan(wave: int, theme_id: String) -> Array[Dictionary]:
+	var depth := maxi(0, wave - 2)
+	var bat_base := mini(4 + int(floorf(float(depth) * 0.9)), 14)
+	var slime_base := mini(2 + int(floorf(float(depth) * 0.35)), 5)
+	var totem_base := mini(1 + int(floorf(float(depth) * 0.25)), 3)
+	var sniper_base := 0 if wave < 3 else mini(1 + int(floorf(float(wave - 2) * 0.35)), 4)
+	var shroom_base := 0 if wave < 3 else mini(1 + int(floorf(float(wave - 2) * 0.35)), 4)
+	var elites_base := 0 if wave < 4 else mini(1 + int(floorf(float(wave - 4) * 0.25)), 4)
 
-	var sub_b_entries: Array = [
-		{"type": "bat_v", "count": maxi(6, bat_count - 2)},
-		{"type": "lantern_eye", "count": sniper_count},
-		{"type": "puffer_shroom", "count": shroom_count},
-		{"type": "shield_slime", "count": maxi(2, slime_count - 1)},
-	]
+	var sub_a: Array = []
+	var sub_b: Array = []
 
+	match theme_id:
+		"swarm_tide":
+			sub_a.append({"type": "bat_v", "count": mini(bat_base + 4, 16)})
+			sub_a.append({"type": "shield_slime", "count": maxi(1, slime_base - 1)})
+			if totem_base >= 1 and wave >= 3:
+				sub_a.append({"type": "rune_totem", "count": 1})
+			sub_b.append({"type": "bat_v", "count": mini(bat_base + 5, 16)})
+			if elites_base >= 1:
+				sub_b.append({"type": "elite_shield_slime", "count": 1})
+			if shroom_base >= 1:
+				sub_b.append({"type": "puffer_shroom", "count": shroom_base})
+		"phalanx_march":
+			sub_a.append({"type": "shield_slime", "count": slime_base + 1})
+			sub_a.append({"type": "rune_totem", "count": totem_base})
+			if elites_base >= 1:
+				sub_a.append({"type": "elite_shield_slime", "count": 1})
+			sub_b.append({"type": "bat_v", "count": bat_base})
+			sub_b.append({"type": "shield_slime", "count": slime_base})
+			if sniper_base >= 1:
+				sub_b.append({"type": "lantern_eye", "count": sniper_base})
+		"crossfire_gallery":
+			sub_a.append({"type": "lantern_eye", "count": maxi(2, sniper_base + 1)})
+			sub_a.append({"type": "rune_totem", "count": maxi(1, totem_base)})
+			sub_a.append({"type": "shield_slime", "count": maxi(1, slime_base - 1)})
+			sub_b.append({"type": "bat_v", "count": bat_base})
+			sub_b.append({"type": "lantern_eye", "count": maxi(1, sniper_base)})
+			if elites_base >= 1:
+				sub_b.append({"type": "lantern_eye", "count": 1, "elite": true})
+		"minefield_crypt":
+			sub_a.append({"type": "puffer_shroom", "count": maxi(2, shroom_base + 1)})
+			sub_a.append({"type": "shield_slime", "count": slime_base})
+			if elites_base >= 1:
+				sub_a.append({"type": "puffer_shroom", "count": 1, "elite": true})
+			sub_b.append({"type": "bat_v", "count": bat_base})
+			sub_b.append({"type": "puffer_shroom", "count": maxi(1, shroom_base)})
+			if sniper_base >= 1:
+				sub_b.append({"type": "lantern_eye", "count": sniper_base})
+		_: # "elite_vanguard"
+			sub_a.append({"type": "elite_shield_slime", "count": 1})
+			sub_a.append({"type": "lantern_eye", "count": 1, "elite": wave >= 6})
+			sub_a.append({"type": "rune_totem", "count": maxi(1, totem_base)})
+			sub_a.append({"type": "bat_v", "count": maxi(3, bat_base - 2)})
+			sub_b.append({"type": "shield_slime", "count": slime_base})
+			sub_b.append({"type": "puffer_shroom", "count": maxi(1, shroom_base)})
+			if elites_base >= 2:
+				sub_b.append({"type": "lantern_eye" if (wave % 2 == 1) else "puffer_shroom", "count": 1, "elite": true})
+
+	# Add extra elite in high depth endless if needed
+	if elites_base >= 3 and theme_id != "elite_vanguard":
+		sub_b.append({"type": "elite_shield_slime", "count": 1})
+
+	var sub_delay := maxf(3.4, 6.2 - float(depth) * 0.16)
+	var trigger_alive := 2 if wave <= 4 else (3 if wave <= 8 else 4)
 	return [
-		{"entries": sub_a_entries},
-		{"delay": 6.2, "trigger_at_alive": 4, "entries": sub_b_entries},
+		{"entries": sub_a},
+		{"delay": sub_delay, "trigger_at_alive": trigger_alive, "entries": sub_b},
 	]
+
+
+func _get_eligible_themes(wave: int) -> Array[String]:
+	var eligible: Array[String] = ["swarm_tide", "phalanx_march"]
+	if wave >= 3:
+		eligible.append("crossfire_gallery")
+		eligible.append("minefield_crypt")
+	if wave >= 4:
+		eligible.append("elite_vanguard")
+	return eligible
+
+
+func _draw_bag_pick(bag: Array[String], pool: Array[String], avoid_id: String, allowed: Array[String] = []) -> String:
+	for _retry in range(2):
+		if bag.is_empty():
+			var fresh := pool.duplicate()
+			fresh.shuffle()
+			bag.append_array(fresh)
+		for i in range(bag.size()):
+			var cand := bag[i]
+			if cand == avoid_id:
+				continue
+			if not allowed.is_empty() and not allowed.has(cand):
+				continue
+			bag.remove_at(i)
+			return cand
+		bag.clear()
+	if not allowed.is_empty():
+		for c in allowed:
+			if c != avoid_id:
+				return c
+		return allowed[0]
+	return pool[0]
+
+
+func _get_layout_display_name(layout_id: String) -> String:
+	match layout_id:
+		"twin_pillars":
+			return "Twin Pillars"
+		"diamond_vault":
+			return "Diamond Vault"
+		"funnel_gates":
+			return "Ricochet Funnel"
+		"cross_bastion":
+			return "Cross Bastion"
+		"prism_triad":
+			return "Prism Triad"
+		_:
+			return "Classic Crypt"
+
+
+func _get_theme_display_name(theme_id: String) -> String:
+	match theme_id:
+		"swarm_tide":
+			return "Swarm Tide"
+		"phalanx_march":
+			return "Phalanx March"
+		"crossfire_gallery":
+			return "Crossfire Gallery"
+		"minefield_crypt":
+			return "Minefield Crypt"
+		"elite_vanguard":
+			return "Elite Vanguard"
+		"mini_boss":
+			return "Crypt Guardian"
+		"sector_boss":
+			return "Abyss Boss"
+		_:
+			return "Crypt Skirmish"
+
+
+func _get_event_display_title(event_id: String) -> String:
+	match event_id:
+		"gilded_swarm":
+			return "GILDED SWARM"
+		"blood_moon":
+			return "BLOOD MOON (+50% LOOT)"
+		"cursed_altar":
+			return "CURSED ALTAR"
+		_:
+			return ""
+
+
+func _apply_floor_event(event_id: String) -> void:
+	match event_id:
+		"blood_moon":
+			RunManager.active_floor_event = "blood_moon"
+			RunManager.floor_loot_multiplier = 1.5
+			if _arena != null and _arena.has_method("set_blood_moon_active"):
+				_arena.call("set_blood_moon_active", true)
+		"cursed_altar":
+			if _arena != null and _arena.has_method("spawn_cursed_altar"):
+				var player_pos := _player.global_position if is_instance_valid(_player) else Vector2(180.0, 490.0)
+				var altar_pos := Vector2(180.0, 305.0)
+				if _arena.has_method("get_safe_spawn_point"):
+					altar_pos = _arena.call("get_safe_spawn_point", 105.0, player_pos)
+				var root := _entities_root if is_instance_valid(_entities_root) else get_parent()
+				_arena.call("spawn_cursed_altar", altar_pos, root)
+
+
+func _spawn_gilded_bat_swarm(count: int) -> void:
+	var root := _entities_root if is_instance_valid(_entities_root) else get_parent()
+	if root == null:
+		return
+	var player_pos := _player.global_position if is_instance_valid(_player) else Vector2(180.0, 490.0)
+	var apex_x := 180.0 + randf_range(-40.0, 40.0)
+	var apex_y := 112.0 if player_pos.y > 260.0 else 500.0
+	var dive_sign := 1.0 if apex_y < 300.0 else -1.0
+	for i in range(count):
+		var rank := int(floorf(float(i + 1) * 0.5))
+		var side := -1.0 if (i % 2 == 1) else 1.0
+		if i == 0:
+			side = 0.0
+		var pos := Vector2(apex_x + side * float(rank) * 24.0, apex_y - dive_sign * float(rank) * 16.0)
+		if _arena != null and _arena.has_method("clamp_point_inside_arena"):
+			pos = _arena.call("clamp_point_inside_arena", pos, 24.0)
+		var bat := ShadowBat.new()
+		bat.is_gilded = true
+		bat.escape_timer = 9.5
+		bat.setup_context(_arena, root, _player, current_wave)
+		bat.global_position = pos
+		bat.dive_dir = Vector2(side * 0.35, dive_sign).normalized()
+		bat.weave_phase = float(i) * 0.75
+		root.add_child(bat)
+		_register_enemy(bat)
+
+
+func _next_elite_affix() -> String:
+	var affix: String = ELITE_AFFIXES[_affix_cycle_idx % ELITE_AFFIXES.size()]
+	_affix_cycle_idx += 1
+	return affix
 
 
 func _spawn_subwave(subwave: Dictionary) -> void:
@@ -319,11 +531,13 @@ func _spawn_subwave(subwave: Dictionary) -> void:
 	for entry in entries:
 		var etype: String = str(entry.get("type", "shadow_bat"))
 		var count: int = int(entry.get("count", 1))
+		var force_elite: bool = bool(entry.get("elite", false))
+		var forced_affix: String = str(entry.get("affix", ""))
 		if etype == "bat_v":
 			_spawn_bat_v_formation(count)
 		else:
 			for i in range(count):
-				_spawn_single_enemy(etype, i, count)
+				_spawn_single_enemy(etype, i, count, force_elite, forced_affix)
 
 
 func _spawn_bat_v_formation(count: int) -> void:
@@ -359,7 +573,13 @@ func _spawn_bat_v_formation(count: int) -> void:
 		_register_enemy(bat)
 
 
-func _spawn_single_enemy(etype: String, index: int, total: int) -> BaseEnemy:
+func _spawn_single_enemy(
+	etype: String,
+	index: int,
+	total: int,
+	force_elite: bool = false,
+	forced_affix: String = ""
+) -> BaseEnemy:
 	var root := _entities_root if is_instance_valid(_entities_root) else get_parent()
 	if root == null:
 		return null
@@ -391,8 +611,20 @@ func _spawn_single_enemy(etype: String, index: int, total: int) -> BaseEnemy:
 	enemy.global_position = spawn_pos
 	root.add_child(enemy)
 
-	if etype == "elite_shield_slime":
-		enemy.make_elite()
+	if etype == "elite_shield_slime" or force_elite:
+		var affix := forced_affix
+		if affix == "" and current_wave >= 4:
+			affix = _next_elite_affix()
+		var secondary_affix := ""
+		if current_wave >= 12 and affix != "":
+			var dual_prob := clampf(0.50 + float(current_wave - 12) * 0.085, 0.50, 1.0)
+			if randf() < dual_prob:
+				for _try in range(ELITE_AFFIXES.size()):
+					var cand := _next_elite_affix()
+					if cand != affix:
+						secondary_affix = cand
+						break
+		enemy.make_elite(affix, secondary_affix)
 
 	_register_enemy(enemy)
 	return enemy

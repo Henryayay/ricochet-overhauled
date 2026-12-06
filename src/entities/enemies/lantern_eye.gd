@@ -20,8 +20,8 @@ func _configure_stats() -> void:
 	collision_radius = 11.0
 	max_hp = 45.0 + float(wave_number) * 12.0
 	move_speed = 76.0
-	xp_value = 16.0
-	shard_value = 4
+	xp_value = 14.0
+	shard_value = 2
 	contact_damage = 1
 	knockback_resistance = 0.25
 	death_burst_color = Color(1.0, 0.26, 0.56)
@@ -69,7 +69,7 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 				_state_timer -= delta
 				if _state_timer <= 0.0 and player != null:
 					_state = SniperState.AIMING
-					_state_timer = AIM_DURATION
+					_state_timer = maxf(0.78, AIM_DURATION * get_depth_cadence_multiplier())
 					_aim_locked = false
 					var to_p := player.global_position - global_position
 					if to_p.length_squared() > 1.0:
@@ -92,7 +92,7 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 			if _state_timer <= 0.0:
 				_fire_needle()
 				_state = SniperState.COOLDOWN
-				_state_timer = randf_range(1.1, 1.7)
+				_state_timer = randf_range(1.1, 1.7) * get_depth_cadence_multiplier()
 				_pick_flank_anchor()
 
 		SniperState.COOLDOWN:
@@ -101,7 +101,7 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 			_state_timer -= delta
 			if _state_timer <= 0.0:
 				_state = SniperState.REPOSITION
-				_state_timer = randf_range(0.35, 0.75)
+				_state_timer = randf_range(0.35, 0.75) * get_depth_cadence_multiplier()
 
 
 func _fire_needle() -> void:
@@ -137,6 +137,7 @@ func _draw_custom_overlay(canvas: Node2D) -> void:
 		canvas.draw_circle(start_p, 4.2, Color(1.0, 0.92, 0.95, 0.95))
 	else:
 		# Tracking phase: crisp thin red telegraph line
-		var progress := 1.0 - clampf(_state_timer / AIM_DURATION, 0.0, 1.0)
+		var aim_dur := maxf(0.78, AIM_DURATION * get_depth_cadence_multiplier())
+		var progress := 1.0 - clampf(_state_timer / aim_dur, 0.0, 1.0)
 		canvas.draw_line(start_p, end_p, Color(1.0, 0.2, 0.34, 0.35 + 0.38 * progress), 1.35)
 		canvas.draw_circle(start_p, 2.5 + 1.5 * progress, Color(1.0, 0.22, 0.4, 0.7))

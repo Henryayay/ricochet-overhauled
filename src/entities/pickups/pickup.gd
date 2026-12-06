@@ -24,7 +24,7 @@ static func spawn_into(parent: Node, world_pos: Vector2, p_kind: String, p_value
 	p.kind = p_kind
 	p.value = p_value
 	p.global_position = world_pos.clamp(ARENA_MIN, ARENA_MAX)
-	parent.add_child(p)
+	parent.call_deferred("add_child", p)
 	return p
 
 
@@ -33,8 +33,8 @@ func _ready() -> void:
 	set_collision_layer_value(6, true) # Layer 6: Pickups
 	collision_mask = 0
 	set_collision_mask_value(3, true) # Layer 3: Player
-	monitoring = true
-	monitorable = true
+	set_deferred("monitoring", true)
+	set_deferred("monitorable", true)
 	add_to_group("pickups")
 
 	_bob_phase = randf() * TAU

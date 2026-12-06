@@ -56,7 +56,7 @@ func _build_ui() -> void:
 	vbox.add_child(_banner_lbl)
 
 	_sub_lbl = Label.new()
-	_sub_lbl.text = "Forge permanent upgrades & descend deeper!"
+	_sub_lbl.text = "Build & merge in the Crypt Sanctuary & descend deeper!"
 	_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	UITheme.apply_body_label(_sub_lbl, 11, Color(0.88, 0.84, 0.80))
@@ -75,7 +75,7 @@ func _build_ui() -> void:
 	vbox.add_child(spacer)
 
 	_forge_btn = Button.new()
-	_forge_btn.text = "BLOOD FORGE (0 SHD)"
+	_forge_btn.text = "CRYPT SANCTUARY - MERGE/BUILD!"
 	_forge_btn.custom_minimum_size = Vector2(0, 44)
 	UITheme.apply_button_style(_forge_btn, "gold", Color(1.0, 0.96, 0.84), 9)
 	_forge_btn.pressed.connect(func() -> void:
@@ -125,9 +125,9 @@ func show_summary(victory: bool, stats: Dictionary) -> void:
 	var hero_name: String = str(stats.get("hero_name", "Vael"))
 
 	UITheme.apply_panel_style(_card, "gold" if victory else "crimson", 14, 14)
-	_banner_lbl.text = "Fallen at Depth %d" % wave_reached
-	UITheme.apply_display_label(_banner_lbl, 26, Color(0.98, 0.36, 0.28))
-	_sub_lbl.text = "%s fell in the crypt. Forge permanent upgrades & descend deeper!" % hero_name
+	_banner_lbl.text = "Fallen in the Crypt"
+	UITheme.apply_display_label(_banner_lbl, 28, Color(0.98, 0.36, 0.28))
+	_sub_lbl.text = "%s fell on Floor %d. Build & merge in the Crypt Sanctuary!" % [hero_name, wave_reached]
 
 	_populate_stats_rows()
 	_descend_btn.visible = false
@@ -154,6 +154,7 @@ func _populate_stats_rows() -> void:
 	var bank_kills: int = int(_last_stats.get("bank_kills", 0))
 	var fusions_count: int = int(_last_stats.get("fusions_triggered", RunManager.active_fusions.size()))
 	var run_shards: int = int(_last_stats.get("run_shards", 0))
+	var run_blueprints: int = int(_last_stats.get("run_blueprints", RunManager.run_blueprints))
 
 	for c in _stats_vbox.get_children():
 		c.queue_free()
@@ -161,20 +162,17 @@ func _populate_stats_rows() -> void:
 	_add_stat_row("Depth Reached", "F%d (BEST %d)" % [wave_reached, MetaManager.best_wave], Color(0.96, 0.88, 0.72))
 	_add_stat_row("Enemies Slain", str(enemies_slain), Color(0.92, 0.88, 0.82))
 	_add_stat_row("Bank-Shot Kills", str(bank_kills), Color(0.96, 0.68, 0.28))
-	_add_stat_row("Apex Fusions", str(fusions_count), Color(0.96, 0.78, 0.30))
+	_add_stat_row("Evolutions", str(fusions_count), Color(0.96, 0.78, 0.30))
 	_add_stat_row("Relic Shards", "+%d (BANK %d)" % [run_shards, MetaManager.relic_shards], Color(1.0, 0.84, 0.34))
+	_add_stat_row("Boss Blueprints", "+%d (BANK %d)" % [run_blueprints, MetaManager.blueprints], Color(0.45, 0.92, 1.0))
 
 	if _forge_btn != null:
-		var affordable := false
-		for def in MetaManager.get_upgrade_defs():
-			var uid: String = str(def["id"])
-			if MetaManager.get_upgrade_level(uid) < MetaManager.MAX_UPGRADE_LEVEL and MetaManager.relic_shards >= MetaManager.get_upgrade_cost(uid):
-				affordable = true
-				break
-		_forge_btn.text = ("BLOOD FORGE • UPGRADE! (%d)" % MetaManager.relic_shards) if affordable else ("BLOOD FORGE (%d SHD)" % MetaManager.relic_shards)
-		if affordable:
-			UITheme.apply_button_style(_forge_btn, "gold", Color(1.0, 0.96, 0.84), 9)
+		var action_ready := MetaManager.has_any_mergeable_pair() or MetaManager.can_afford_any_action()
+		if action_ready:
+			_forge_btn.text = "CRYPT SANCTUARY - MERGE/BUILD!"
+			UITheme.apply_button_style(_forge_btn, "gold", Color(1.0, 0.96, 0.84), 8)
 		else:
+			_forge_btn.text = "CRYPT SANCTUARY (%d SHD)" % MetaManager.relic_shards
 			UITheme.apply_button_style(_forge_btn, "iron", Color(0.84, 0.80, 0.74), 9)
 
 

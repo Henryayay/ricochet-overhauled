@@ -1,62 +1,94 @@
 class_name TraitEngine
 extends Node
 
-## Handles all 8 Starter Traits (Lv.1-3) and 5 Apex Fusions for Ricochet Zero.
-## Connects to Player signals and runs continuous _physics_process effects
-## (Cryo Wake, Chrono Surge overdrive, Blink Graze scan, Singularity Pinball vortex).
+## Ball x Pit Dual-Track Synergy Engine for Overhauled Ricochet.
+## Powers all 8 Active Runes, 8 Tactical Passives, 6 Tier-1 Evolutions,
+## and 3 Tier-2 Apex Hybrids with clean on-enemy statuses and crisp VFX.
+## ZERO floor-circle spam. ZERO free bullet-wiping AoE. ZERO shotgun-fanning Vael.
 
-const CRYO_SPEED_THRESHOLD := 190.0
-const CRYO_SPAWN_INTERVAL := 0.08
-const CRYO_NODE_LIFETIME := 3.5
-const CRYO_NODE_RADIUS := 26.0
-const CRYO_MAX_NODES := 28
+const SPARK_BOLT_SCRIPT_PATH := "res://src/entities/player/weapons/spark_bolt.gd"
 
-const CHRONO_OVERDRIVE_DURATION := 0.5
-const CHRONO_EAT_RADIUS := 54.0
+const RIME_SLOW: Array[float] = [0.0, 0.25, 0.35, 0.45]
+const RIME_BRITTLE: Array[float] = [0.0, 0.20, 0.28, 0.35]
+const VOID_RADIUS: Array[float] = [0.0, 32.0, 40.0, 48.0]
+const VOID_STRENGTH: Array[float] = [0.0, 28.0, 38.0, 48.0]
+const EXEC_THRESHOLD: Array[float] = [0.0, 0.15, 0.20, 0.24]
+const PARRY_RADIUS: Array[float] = [0.0, 32.0, 38.0, 44.0]
+const PARRY_COOLDOWN: Array[float] = [0.0, 2.5, 2.0, 1.5]
 
-const SINGULARITY_DURATION := 2.2
-const SINGULARITY_RADIUS := 155.0
+const BLOOD_SURGE_COST := 18.0
+const GRAZE_CHARGE_CD := 0.35
+const LIGHTNING_HIT_CD := 0.30
+const VOID_TETHER_CD := 0.16
+const HEMOPYRE_ENEMY_CD := 0.95
+const FROST_SHATTER_ENEMY_CD := 1.50
+const CRUSH_ENEMY_CD := 0.55
+
+const ASTRAL_LINE_DURATION := 1.05
+const ASTRAL_LINE_TICK := 0.35
+const ASTRAL_LINE_MAX_ACTIVE := 2
+
+const ECLIPSE_DURATION := 1.60
+const ECLIPSE_PULL_RADIUS := 54.0
+const ECLIPSE_TICK_INTERVAL := 0.45
+const ECLIPSE_IMPLODE_RADIUS := 50.0
 
 var player: Node2D = null
 var entities_root: Node = null
 var arena: Node = null
 
 var _vfx_drawer: TraitEffectDrawer = null
+var _spark_bolt_script: Script = null
 
-# Cryo Wake state: Array of {pos: Vector2, timer: float, max_time: float, slow_ratio: float}
-var _cryo_nodes: Array[Dictionary] = []
-var _cryo_spawn_accum: float = 0.0
+# Sustain & cooldown state
+var _parry_cd: float = 0.0
+var _graze_charge_cd: float = 0.0
+var _vamp_blood_charge: float = 0.0
+var _chalice_kills: int = 0
+var _counted_kill_ids: Dictionary = {}
 
-# Split shot alternating sign for odd extra projectiles
-var _split_flip: float = 1.0
+# Per-enemy / per-trigger rate-limiters
+var _lightning_cd: Dictionary = {}
+var _void_tether_cd: Dictionary = {}
+var _hemopyre_cd: Dictionary = {}
+var _frost_shatter_cd: Dictionary = {}
+var _crush_cd: Dictionary = {}
+var _reaper_bolt_hits: Dictionary = {}
 
-# Chrono Surge overdrive state
-var _chrono_overdrive_timer: float = 0.0
-var _prev_charge_tier: int = 0
+# Delayed Torin Phantom Echo flak aftershocks
+var _pending_aftershocks: Array[Dictionary] = []
 
-# Singularity Pinball vortex state
-var _singularity_timer: float = 0.0
-var _singularity_center: Vector2 = Vector2.ZERO
-var _singularity_angle: float = 0.0
-
-# Transient decorative visual rings: Array of {pos, radius, max_radius, color, timer, duration, inward}
+# Crisp transient visuals & active field effects (ZERO floor-circle spam!)
+# _lightning_arcs: Array of {points: PackedVector2Array, color: Color, timer: float, duration: float, width: float}
+var _lightning_arcs: Array[Dictionary] = []
+# _astral_lines: Array of {points: PackedVector2Array, timer: float, max_time: float, tick_accum: float, damage: float, tier: int}
+var _astral_lines: Array[Dictionary] = []
+# _transient_rings: Array of {pos: Vector2, max_radius: float, color: Color, timer: float, duration: float, inward: bool}
 var _transient_rings: Array[Dictionary] = []
+# _eclipse_core: empty when inactive; single crisp dark-gold core when active
+var _eclipse_core: Dictionary = {}
 
 
 class TraitEffectDrawer extends Node2D:
 	var engine: TraitEngine = null
 
 	func _draw() -> void:
-		if engine == null:
-			return
-		engine.draw_effects(self)
+		if engine != null and is_instance_valid(engine):
+			engine.draw_effects(self)
+
+
+func _ready() -> void:
+	if not is_in_group("trait_engine"):
+		add_to_group("trait_engine")
+	if ResourceLoader.exists(SPARK_BOLT_SCRIPT_PATH):
+		_spark_bolt_script = load(SPARK_BOLT_SCRIPT_PATH)
 
 
 func setup(p_player: Node, p_entities_root: Node, p_arena: Node) -> void:
 	_disconnect_player()
-	player = p_player as Node2D
-	entities_root = p_entities_root
-	arena = p_arena
+	player = p_player as Node2D if is_instance_valid(p_player) and p_player is Node2D else null
+	entities_root = p_entities_root if is_instance_valid(p_entities_root) else null
+	arena = p_arena if is_instance_valid(p_arena) else null
 
 	if is_instance_valid(_vfx_drawer):
 		_vfx_drawer.queue_free()
@@ -65,7 +97,7 @@ func setup(p_player: Node, p_entities_root: Node, p_arena: Node) -> void:
 	_vfx_drawer = TraitEffectDrawer.new()
 	_vfx_drawer.name = "TraitEffectDrawer"
 	_vfx_drawer.engine = self
-	_vfx_drawer.z_index = 2
+	_vfx_drawer.z_index = 14
 	if is_instance_valid(entities_root):
 		entities_root.add_child(_vfx_drawer)
 	else:
@@ -76,13 +108,25 @@ func setup(p_player: Node, p_entities_root: Node, p_arena: Node) -> void:
 
 
 func reset() -> void:
-	_cryo_nodes.clear()
-	_cryo_spawn_accum = 0.0
-	_chrono_overdrive_timer = 0.0
-	_prev_charge_tier = 0
-	_singularity_timer = 0.0
-	_singularity_center = Vector2.ZERO
+	_parry_cd = 0.0
+	_graze_charge_cd = 0.0
+	_vamp_blood_charge = 0.0
+	_chalice_kills = 0
+	_counted_kill_ids.clear()
+
+	_lightning_cd.clear()
+	_void_tether_cd.clear()
+	_hemopyre_cd.clear()
+	_frost_shatter_cd.clear()
+	_crush_cd.clear()
+	_reaper_bolt_hits.clear()
+
+	_pending_aftershocks.clear()
+	_lightning_arcs.clear()
+	_astral_lines.clear()
 	_transient_rings.clear()
+	_eclipse_core.clear()
+
 	if is_instance_valid(_vfx_drawer):
 		_vfx_drawer.queue_redraw()
 
@@ -117,315 +161,1045 @@ func _disconnect_player() -> void:
 		player.disconnect("launched", _on_launched)
 
 
+# ------------------------------------------------------------------------------
+# Stat & Trait Query Helpers
+# ------------------------------------------------------------------------------
+
+func _rune_level(rune_id: String) -> int:
+	if RunManager == null:
+		return 0
+	return clampi(RunManager.get_rune_level(rune_id), 0, 3)
+
+
+func _passive_level(passive_id: String) -> int:
+	if RunManager == null:
+		return 0
+	return clampi(RunManager.get_passive_level(passive_id), 0, 3)
+
+
+func _has_fusion(fusion_id: String) -> bool:
+	return RunManager != null and RunManager.has_fusion(fusion_id)
+
+
+func _status_potency() -> float:
+	if RunManager != null and RunManager.has_method("get_status_potency_multiplier"):
+		return float(RunManager.get_status_potency_multiplier())
+	return 1.0
+
+
 func _hero_base_weapon_damage() -> float:
 	var hero := DataRegistry.get_hero(RunManager.current_hero_id)
-	return hero.base_weapon_damage if hero != null else 46.0
+	return hero.base_weapon_damage if hero != null else 50.0
 
 
-func _hero_base_ram_damage() -> float:
-	var hero := DataRegistry.get_hero(RunManager.current_hero_id)
-	return hero.base_ram_damage if hero != null else 30.0
+func _is_enemy_alive(enemy_var: Variant) -> bool:
+	if not is_instance_valid(enemy_var) or not (enemy_var is Node2D):
+		return false
+	if "_is_dead" in enemy_var and bool(enemy_var.get("_is_dead")):
+		return false
+	return true
 
 
-func _effective_level(trait_id: String, fusion_ids: Array[String]) -> int:
-	var lv: int = RunManager.get_trait_level(trait_id)
-	for fid in fusion_ids:
-		if RunManager.has_fusion(fid):
-			lv = maxi(lv, 3)
-	return lv
+func _is_enemy_boss(enemy_var: Variant) -> bool:
+	if not is_instance_valid(enemy_var):
+		return false
+	return "is_boss" in enemy_var and bool(enemy_var.get("is_boss"))
 
+
+func _is_enemy_bleeding(enemy_var: Variant) -> bool:
+	if not is_instance_valid(enemy_var):
+		return false
+	if enemy_var.has_method("is_bleeding"):
+		return bool(enemy_var.call("is_bleeding"))
+	return "bleed_stacks" in enemy_var and int(enemy_var.get("bleed_stacks")) > 0 and float(enemy_var.get("bleed_timer")) > 0.0
+
+
+func _is_enemy_burning(enemy_var: Variant) -> bool:
+	if not is_instance_valid(enemy_var):
+		return false
+	if enemy_var.has_method("is_burning"):
+		return bool(enemy_var.call("is_burning"))
+	return "burn_timer" in enemy_var and float(enemy_var.get("burn_timer")) > 0.0
+
+
+func _is_enemy_chilled(enemy_var: Variant) -> bool:
+	if not is_instance_valid(enemy_var):
+		return false
+	if enemy_var.has_method("is_chilled"):
+		return bool(enemy_var.call("is_chilled"))
+	return "chill_timer" in enemy_var and float(enemy_var.get("chill_timer")) > 0.0
+
+
+func _is_enemy_marked(enemy_var: Variant) -> bool:
+	if not is_instance_valid(enemy_var):
+		return false
+	if enemy_var.has_method("is_marked"):
+		return bool(enemy_var.call("is_marked"))
+	return "mark_stacks" in enemy_var and int(enemy_var.get("mark_stacks")) > 0
+
+
+# ------------------------------------------------------------------------------
+# Continuous Tick: Cooldowns, Delayed Echoes, Astral Lines, Eclipse Core, VFX
+# ------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(player):
 		return
 
-	var real_delta: float = delta / maxf(Engine.time_scale, 0.001)
-	var needs_redraw: bool = false
+	var real_delta := clampf(delta / maxf(Engine.time_scale, 0.001), 0.0, 0.05)
+	var needs_redraw := false
 
-	# 1. Cryo Wake (Frost Wake / Shatter Nova)
-	var cryo_lv := _effective_level("cryo_wake", ["shatter_nova"])
-	if cryo_lv > 0:
-		var vel: Vector2 = player.velocity if "velocity" in player else Vector2.ZERO
-		if vel.length() > CRYO_SPEED_THRESHOLD:
-			_cryo_spawn_accum += delta
-			if _cryo_spawn_accum >= CRYO_SPAWN_INTERVAL:
-				_cryo_spawn_accum = 0.0
-				var slow_ratio: float = _cryo_slow_for_level(cryo_lv)
-				_cryo_nodes.append({
-					"pos": player.global_position,
-					"timer": CRYO_NODE_LIFETIME,
-					"max_time": CRYO_NODE_LIFETIME,
-					"slow_ratio": slow_ratio,
-				})
-				if _cryo_nodes.size() > CRYO_MAX_NODES:
-					_cryo_nodes.pop_front()
-				needs_redraw = true
-		else:
-			_cryo_spawn_accum = 0.0
+	if _parry_cd > 0.0:
+		_parry_cd = maxf(0.0, _parry_cd - delta)
+	if _graze_charge_cd > 0.0:
+		_graze_charge_cd = maxf(0.0, _graze_charge_cd - real_delta)
 
-	if not _cryo_nodes.is_empty():
+	_decay_cooldown_dict(_lightning_cd, delta)
+	_decay_cooldown_dict(_void_tether_cd, delta)
+	_decay_cooldown_dict(_hemopyre_cd, delta)
+	_decay_cooldown_dict(_frost_shatter_cd, delta)
+	_decay_cooldown_dict(_crush_cd, delta)
+
+	# 1. Delayed Torin Phantom Echo flak aftershocks
+	if not _pending_aftershocks.is_empty():
+		for i in range(_pending_aftershocks.size() - 1, -1, -1):
+			var entry: Dictionary = _pending_aftershocks[i]
+			entry["timer"] = float(entry["timer"]) - delta
+			if float(entry["timer"]) <= 0.0:
+				_pending_aftershocks.remove_at(i)
+				if RunManager.is_run_active and is_instance_valid(player) and player.has_method("fire_signature_weapon"):
+					var origin: Vector2 = entry["origin"]
+					var dir: Vector2 = entry["dir"]
+					var tier: int = int(entry["tier"])
+					var pscale: float = float(entry["power_scale"])
+					player.call("fire_signature_weapon", origin, dir, tier, pscale, false)
+					AudioManager.play_flak_shot(maxi(tier - 1, 0))
+					VFXManager.spawn_burst(origin + dir * 10.0, Color(0.84, 0.56, 1.0), 8, 150.0, dir, 48.0)
+
+	# 2. Astral Lance crackling rail lines (Tier-1 Evolution: phantom_echo + storm_conduit)
+	if not _astral_lines.is_empty():
 		needs_redraw = true
-		var enemies := get_tree().get_nodes_in_group("enemies")
-		for i in range(_cryo_nodes.size() - 1, -1, -1):
-			var node_data: Dictionary = _cryo_nodes[i]
-			node_data["timer"] = float(node_data["timer"]) - delta
-			if float(node_data["timer"]) <= 0.0:
-				_cryo_nodes.remove_at(i)
+		for i in range(_astral_lines.size() - 1, -1, -1):
+			var line: Dictionary = _astral_lines[i]
+			line["timer"] = float(line["timer"]) - delta
+			if float(line["timer"]) <= 0.0:
+				_astral_lines.remove_at(i)
 				continue
-			var npos: Vector2 = node_data["pos"]
-			var slow_ratio: float = float(node_data["slow_ratio"])
-			for e in enemies:
-				if not is_instance_valid(e):
-					continue
-				if e.global_position.distance_squared_to(npos) <= (CRYO_NODE_RADIUS + 14.0) * (CRYO_NODE_RADIUS + 14.0):
-					if e.has_method("apply_chill"):
-						e.apply_chill(3.0, slow_ratio)
+			line["tick_accum"] = float(line["tick_accum"]) + delta
+			if float(line["tick_accum"]) >= ASTRAL_LINE_TICK:
+				line["tick_accum"] = float(line["tick_accum"]) - ASTRAL_LINE_TICK
+				_tick_astral_line_zap(line)
 
-	# 2. Chrono Surge overdrive aura (triggers whenever Charge Tier crosses >= 3)
-	if RunManager.has_fusion("chrono_surge"):
-		var cur_tier: int = int(player.get("charge_tier")) if "charge_tier" in player else 0
-		if cur_tier >= 3 and _prev_charge_tier < 3:
-			_activate_chrono_overdrive()
-		_prev_charge_tier = cur_tier
-
-	if _chrono_overdrive_timer > 0.0:
+	# 3. Eclipse Singularity core (Tier-2 Apex Hybrid: abyssal_maul + hemo_pyre)
+	if not _eclipse_core.is_empty():
 		needs_redraw = true
-		_chrono_overdrive_timer = maxf(0.0, _chrono_overdrive_timer - real_delta)
-		# Eat enemy bullets within generous overdrive aura!
-		var ppos: Vector2 = player.global_position
-		for b in get_tree().get_nodes_in_group("enemy_projectiles"):
-			if not is_instance_valid(b):
-				continue
-			if b.global_position.distance_squared_to(ppos) <= CHRONO_EAT_RADIUS * CHRONO_EAT_RADIUS:
-				VFXManager.spawn_burst(b.global_position, Color(0.45, 0.95, 1.0), 6, 120.0, Vector2.RIGHT, 360.0)
-				b.queue_free()
+		_tick_eclipse_core(delta)
 
-	# 5. Singularity Pinball trailing vortex
-	if _singularity_timer > 0.0:
+	# 4. Crisp jagged Chain Lightning & Storm Lance arcs
+	if not _lightning_arcs.is_empty():
 		needs_redraw = true
-		_singularity_timer = maxf(0.0, _singularity_timer - delta)
-		_singularity_angle += delta * 7.5
-		var vel: Vector2 = player.velocity if "velocity" in player else Vector2.ZERO
-		var trail_dir: Vector2 = -vel.normalized() if vel.length_squared() > 100.0 else Vector2.DOWN
-		_singularity_center = player.global_position + trail_dir * 30.0
-		var enemies := get_tree().get_nodes_in_group("enemies")
-		for e in enemies:
-			if not is_instance_valid(e) or not (e is Node2D):
-				continue
-			var enemy_2d := e as Node2D
-			if "is_boss" in enemy_2d and bool(enemy_2d.get("is_boss")):
-				continue
-			var dist: float = enemy_2d.global_position.distance_to(_singularity_center)
-			if dist > 8.0 and dist <= SINGULARITY_RADIUS:
-				if enemy_2d.has_method("apply_pull"):
-					enemy_2d.apply_pull(_singularity_center, 310.0 * delta)
-				else:
-					enemy_2d.global_position = enemy_2d.global_position.move_toward(_singularity_center, 220.0 * delta)
+		for i in range(_lightning_arcs.size() - 1, -1, -1):
+			var arc: Dictionary = _lightning_arcs[i]
+			arc["timer"] = float(arc["timer"]) + delta
+			if float(arc["timer"]) >= float(arc["duration"]):
+				_lightning_arcs.remove_at(i)
 
-	# 6. Transient decorative rings
+	# 5. Subtle transient rings (Void Tether pull, Parry flash, Hemopyre/Permafrost burst)
 	if not _transient_rings.is_empty():
 		needs_redraw = true
 		for i in range(_transient_rings.size() - 1, -1, -1):
-			var r: Dictionary = _transient_rings[i]
-			r["timer"] = float(r["timer"]) + delta
-			if float(r["timer"]) >= float(r["duration"]):
+			var ring: Dictionary = _transient_rings[i]
+			ring["timer"] = float(ring["timer"]) + delta
+			if float(ring["timer"]) >= float(ring["duration"]):
 				_transient_rings.remove_at(i)
 
 	if needs_redraw and is_instance_valid(_vfx_drawer):
 		_vfx_drawer.queue_redraw()
 
 
+func _decay_cooldown_dict(dict: Dictionary, dt: float) -> void:
+	if dict.is_empty():
+		return
+	var expired: Array = []
+	for key in dict.keys():
+		var rem: float = float(dict[key]) - dt
+		if rem <= 0.0:
+			expired.append(key)
+		else:
+			dict[key] = rem
+	for key in expired:
+		dict.erase(key)
+
+
+# ------------------------------------------------------------------------------
+# Weapon Hit Hook (called by RivetRailBolt & KickbackFlakPellet via group)
+# ------------------------------------------------------------------------------
+
+func on_weapon_hit_enemy(enemy_var: Variant, hit_dir: Vector2, charge_tier: int, result: Dictionary) -> void:
+	if not RunManager.is_run_active:
+		return
+	if not is_instance_valid(enemy_var) or not (enemy_var is Node2D):
+		return
+	var enemy := enemy_var as Node2D
+	var hit_pos := enemy.global_position
+	var dir := hit_dir.normalized() if hit_dir.length_squared() > 0.001 else Vector2.UP
+
+	var was_killed: bool = bool(result.get("killed", false))
+	var was_crit: bool = bool(result.get("crit", false))
+	var was_bleeding := _is_enemy_bleeding(enemy)
+	var was_burning := _is_enemy_burning(enemy)
+	var was_chilled := _is_enemy_chilled(enemy)
+
+	var storm_lv := _rune_level("storm_conduit")
+	var void_lv := _rune_level("void_tether")
+
+	if was_killed:
+		_handle_enemy_killed(enemy, was_bleeding, was_crit)
+		if storm_lv > 0:
+			_try_chain_lightning_from_hit(enemy, hit_pos, storm_lv, charge_tier)
+		if void_lv > 0:
+			_try_void_tether(hit_pos, void_lv, charge_tier)
+		return
+
+	if not _is_enemy_alive(enemy):
+		return
+
+	_apply_on_hit_runes_and_evolutions(enemy, dir, charge_tier, was_chilled, was_burning)
+
+	if storm_lv > 0:
+		_try_chain_lightning_from_hit(enemy, hit_pos, storm_lv, charge_tier)
+	if void_lv > 0:
+		_try_void_tether(hit_pos, void_lv, charge_tier)
+
+
+func _apply_on_hit_runes_and_evolutions(
+	enemy: Node2D,
+	dir: Vector2,
+	charge_tier: int,
+	was_chilled: bool,
+	was_burning: bool
+) -> void:
+	var potency := _status_potency()
+	var crimson_lv := _rune_level("crimson_fang")
+	var ember_lv := _rune_level("ember_brand")
+	var rime_lv := _rune_level("rime_shard")
+	var exec_lv := _rune_level("executioner_brand")
+
+	# 1. Crimson Fang: Bleed 1 / 2 / 3 stacks
+	if crimson_lv > 0 and enemy.has_method("apply_bleed"):
+		enemy.call("apply_bleed", crimson_lv, 4.0)
+
+	# 2. Ember Brand: Burn DoT dps = (7 + 4*lv) * potency
+	if ember_lv > 0 and enemy.has_method("apply_burn"):
+		var dps := (7.0 + 4.0 * float(ember_lv)) * potency
+		enemy.call("apply_burn", dps, 3.5)
+
+	# 3. Rime Shard: Clean on-enemy Frostbite + Brittle (ZERO floor circles!)
+	if rime_lv > 0 and enemy.has_method("apply_chill"):
+		enemy.call("apply_chill", 3.2, RIME_SLOW[rime_lv], RIME_BRITTLE[rime_lv] * potency)
+
+	# 4. Executioner's Brand: Hunter's Mark stack
+	if exec_lv > 0 and enemy.has_method("apply_mark"):
+		enemy.call("apply_mark", 1, 6.0)
+
+	# 5. Tier-1 Evolution: Frost Shatter (rime_shard + ember_brand) -> Permafrost Fracture
+	if _is_enemy_alive(enemy) and _has_fusion("frost_shatter"):
+		var thermal_pair := (was_chilled and ember_lv > 0) or (was_burning and rime_lv > 0) or (_is_enemy_chilled(enemy) and _is_enemy_burning(enemy))
+		if thermal_pair:
+			_try_frost_shatter(enemy, dir, charge_tier)
+
+	# 6. Tier-1 Evolution: Hemopyre (crimson_fang + ember_brand) -> Cauterize Hemorrhage
+	if _is_enemy_alive(enemy) and _has_fusion("hemo_pyre"):
+		if _is_enemy_bleeding(enemy) and _is_enemy_burning(enemy):
+			_try_hemopyre(enemy, dir, charge_tier)
+
+	# 7. Executioner's Brand: Instant Execute below 15% / 20% / 24% HP (non-bosses)
+	if _is_enemy_alive(enemy) and exec_lv > 0:
+		_try_execute_enemy(enemy, dir, charge_tier, exec_lv)
+
+
+# ------------------------------------------------------------------------------
+# Player Signal Handlers
+# ------------------------------------------------------------------------------
+
 func _on_launched(_dir: Vector2, _speed: float) -> void:
-	_prev_charge_tier = 0
+	pass
 
 
 func _on_wall_bounced(hit_pos: Vector2, normal: Vector2, charge_tier: int, _was_recoil: bool) -> void:
-	var n := normal.normalized()
-	if n.length_squared() < 0.01:
-		n = Vector2.DOWN
+	if not RunManager.is_run_active:
+		return
+	var n := normal.normalized() if normal.length_squared() > 0.001 else Vector2.DOWN
 
-	# Chrono Surge overdrive trigger when reaching Tier 3+
-	# (Note: Overclock Capacitor bounce retention boost is applied directly inside Player._handle_wall_collision)
-	if RunManager.has_fusion("chrono_surge") and charge_tier >= 3:
-		_activate_chrono_overdrive()
+	# Storm Conduit: Tight Chain Lightning discharge on wall bounce
+	var storm_lv := _rune_level("storm_conduit")
+	if storm_lv > 0:
+		_fire_chain_lightning(hit_pos, null, storm_lv, charge_tier, 78.0 + float(storm_lv) * 12.0)
 
-	# APEX FUSION: Prism Storm (wall_spark + split_shot)
-	if RunManager.has_fusion("prism_storm"):
-		if is_instance_valid(player) and player.has_method("fire_signature_weapon"):
-			var fan_angles := [-0.30, 0.0, 0.30] # -17, 0, +17 deg
-			var spawn_pos := hit_pos + n * 12.0
-			var eff_tier := maxi(charge_tier, 1)
-			for ang in fan_angles:
-				var d := n.rotated(ang)
-				player.fire_signature_weapon(spawn_pos, d, eff_tier, 0.5, false)
-			VFXManager.spawn_burst(spawn_pos, Color(0.55, 0.95, 1.0), 10, 170.0, n, 70.0)
-	else:
-		# Starter Trait: Wall Spark (Rune-Spark) or Seismic Resonance (retains Lv.3 Wall Spark)
-		var spark_lv := _effective_level("wall_spark", ["seismic_resonance"])
-		if spark_lv > 0:
-			var count: int = clampi(spark_lv, 1, 3)
-			var angles := _spread_angles(count, 0.28)
-			var dmg_mult: float = 0.55 * (1.0 + 0.20 * float(count - 1))
-			var dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * dmg_mult, maxi(charge_tier, 1))
-			var spawn_pos := hit_pos + n * 10.0
-			for ang in angles:
-				_spawn_spark_bolt(spawn_pos, n.rotated(ang), dmg, null, count >= 3, Color(0.35, 0.92, 1.0))
-			VFXManager.spawn_burst(spawn_pos, Color(0.4, 0.88, 1.0), 6, 130.0, n, 55.0)
+	# Void Tether: Tight inward micro-pull pulling foes cleanly into bank lines
+	var void_lv := _rune_level("void_tether")
+	if void_lv > 0:
+		var pull_center := _clamp_to_arena(hit_pos + n * 24.0, 22.0)
+		_apply_void_tether(pull_center, void_lv, charge_tier)
+
+	# Tier-2 Apex Hybrid: Tempest of Ruin -> Twin aimed ricochet Storm Lances along reflected bank angle!
+	if _has_fusion("tempest_of_ruin"):
+		var refl_dir: Vector2 = n
+		if is_instance_valid(player) and "velocity" in player:
+			var pvel := player.get("velocity") as Vector2
+			if pvel.length_squared() > 1.0:
+				refl_dir = pvel.normalized()
+		_fire_tempest_storm_lances(hit_pos, refl_dir, charge_tier)
 
 
-func _on_brake_fired(origin: Vector2, aim_dir: Vector2, charge_tier: int, _hero_id: String) -> void:
-	var dir := aim_dir.normalized()
-	if dir.length_squared() < 0.01:
-		dir = Vector2.UP
+func _on_brake_fired(origin: Vector2, aim_dir: Vector2, charge_tier: int, hero_id: String) -> void:
+	if not RunManager.is_run_active:
+		return
+	var dir := aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.UP
 
-	# 1. Split Shot (Volley Split) — also retained by Prism Storm!
-	var split_lv := _effective_level("split_shot", ["prism_storm"])
-	if split_lv > 0 and is_instance_valid(player) and player.has_method("fire_signature_weapon"):
-		var side_angles := _split_shot_angles(split_lv)
-		for ang in side_angles:
-			player.fire_signature_weapon(origin, dir.rotated(ang), charge_tier, 0.8, false)
+	# 1. Tactical Passive: Parry Guard (STRICT bullet-in-window check, NEVER free AoE!)
+	var parry_lv := _passive_level("parry_guard")
+	if parry_lv > 0 and _parry_cd <= 0.0:
+		_try_skill_parry(parry_lv, charge_tier)
 
-	# 2. Gravity Snare (Vortex Snare) — also retained by Singularity Pinball!
-	var snare_lv := _effective_level("gravity_snare", ["singularity_pinball"])
-	if snare_lv > 0:
-		var pull_radius: float = [0.0, 135.0, 170.0, 205.0][clampi(snare_lv, 0, 3)]
-		var pull_strength: float = [0.0, 62.0, 90.0, 120.0][clampi(snare_lv, 0, 3)]
-		var focal := origin + dir * 72.0
-		_apply_gravity_pull(focal, pull_radius, pull_strength)
-		_add_transient_ring(focal, pull_radius * 0.7, Color(0.68, 0.42, 1.0, 0.85), 0.28, true)
+	# 2. Active Rune: Phantom Echo (Vael 1 echo beam +1 bounce Lv.2+; Torin delayed flak aftershock)
+	var echo_lv := _rune_level("phantom_echo")
+	if echo_lv > 0 and is_instance_valid(player):
+		var is_vael := (hero_id == "kip")
+		if is_vael and player.has_method("fire_vael_echo_beam"):
+			var power_scale: float = [0.0, 0.38, 0.50, 0.65][clampi(echo_lv, 1, 3)]
+			var extra_bounces: int = 1 if echo_lv >= 2 else 0
+			player.call("fire_vael_echo_beam", origin, dir, charge_tier, power_scale, extra_bounces, 0.14)
+		else:
+			var flak_scale: float = [0.0, 0.35, 0.48, 0.60][clampi(echo_lv, 1, 3)]
+			_pending_aftershocks.append({
+				"timer": 0.16,
+				"origin": origin,
+				"dir": dir,
+				"tier": charge_tier,
+				"power_scale": flak_scale,
+			})
 
-	# 3. APEX FUSION: Singularity Pinball vortex detonation!
-	if RunManager.has_fusion("singularity_pinball") and _singularity_timer > 0.0:
-		var blast_pos := _singularity_center if _singularity_center != Vector2.ZERO else origin
-		var blast_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 1.45, maxi(charge_tier, 1))
-		_spawn_shockwave(blast_pos, 135.0, blast_dmg, Color(0.75, 0.35, 1.0))
-		VFXManager.add_camera_shake(0.32, dir)
-		VFXManager.spawn_burst(blast_pos, Color(0.82, 0.45, 1.0), 18, 220.0, Vector2.RIGHT, 360.0)
-		_singularity_timer = 0.0
+		# Tier-1 Evolution: Astral Lance -> crackling 1.4s Astral Rail Line across the path!
+		if _has_fusion("astral_lance"):
+			_spawn_astral_rail_line(origin, dir, charge_tier, is_vael)
 
-	# 4. Shockwave Brake (Quake Brake) — also retained by Shatter Nova & Seismic Resonance!
-	var quake_lv := _effective_level("shockwave_brake", ["shatter_nova", "seismic_resonance"])
-	if quake_lv > 0:
-		var radius: float = [0.0, 75.0, 105.0, 135.0][clampi(quake_lv, 0, 3)]
-		var dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * (0.75 + 0.25 * float(quake_lv - 1)), maxi(charge_tier, 1))
-		_spawn_shockwave(origin, radius, dmg, Color(1.0, 0.78, 0.32))
-
-		# APEX FUSION: Seismic Resonance (wall_spark + shockwave_brake)
-		# Last 2 wall hit points echo the shockwave simultaneously!
-		if RunManager.has_fusion("seismic_resonance") and is_instance_valid(player) and "last_wall_hits" in player:
-			var hits: Array = player.last_wall_hits
-			var echo_count := mini(hits.size(), 2)
-			for i in range(echo_count):
-				var echo_pos: Vector2 = hits[hits.size() - 1 - i]
-				_spawn_shockwave(echo_pos, radius * 0.92, dmg * 0.85, Color(0.42, 0.92, 1.0))
-				VFXManager.spawn_burst(echo_pos, Color(0.42, 0.92, 1.0), 10, 160.0, Vector2.RIGHT, 360.0)
-
-	# 5. APEX FUSION: Shatter Nova (shockwave_brake + cryo_wake)
-	# Braking detonates ALL active Cryo Wake trail nodes simultaneously (3x vs chilled enemies!)
-	if RunManager.has_fusion("shatter_nova") and not _cryo_nodes.is_empty():
-		var base_shatter_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.65, maxi(charge_tier, 1))
-		var enemies := get_tree().get_nodes_in_group("enemies")
-		var hit_enemies: Dictionary = {} # cap per-enemy stacking cleanly so shatter feels nuclear without glitching
-		for node_data in _cryo_nodes:
-			var npos: Vector2 = node_data["pos"]
-			_add_transient_ring(npos, 64.0, Color(0.55, 0.95, 1.0, 0.95), 0.26, false)
-			VFXManager.spawn_burst(npos, Color(0.65, 0.95, 1.0), 8, 160.0, Vector2.RIGHT, 360.0)
-			for e in enemies:
-				if not is_instance_valid(e):
-					continue
-				var eid := e.get_instance_id()
-				var count_hits: int = int(hit_enemies.get(eid, 0))
-				if count_hits >= 2:
-					continue
-				if e.global_position.distance_squared_to(npos) <= 70.0 * 70.0:
-					hit_enemies[eid] = count_hits + 1
-					if e.has_method("apply_shatter_detonate"):
-						e.apply_shatter_detonate(base_shatter_dmg)
-					elif e.has_method("take_hit"):
-						var mult := 3.0 if ("chill_timer" in e and float(e.chill_timer) > 0.0) else 1.0
-						var hit_dir: Vector2 = (e.global_position - npos).normalized()
-						e.take_hit(base_shatter_dmg * mult, hit_dir, "weapon", false, 80.0, charge_tier)
-		VFXManager.add_camera_shake(0.35, dir)
-		VFXManager.trigger_hitstop(0.025)
-		_cryo_nodes.clear()
+	# 3. Tier-2 Apex Hybrid: Eclipse Singularity -> single crisp 1.8s dark-gold Eclipse Core!
+	if _has_fusion("eclipse_singularity"):
+		_summon_eclipse_core(origin, dir, charge_tier)
 
 
-func _on_enemy_rammed(enemy: Node, charge_tier: int, killed: bool) -> void:
-	var leech_lv := _effective_level("kinetic_leech", ["singularity_pinball"])
-	if leech_lv > 0 and is_instance_valid(player):
-		var boost_pct: float = [0.0, 0.15, 0.22, 0.30][clampi(leech_lv, 0, 3)]
-		if player.has_method("boost_speed"):
-			player.boost_speed(boost_pct)
-		elif "velocity" in player and player.velocity.length() > 20.0:
-			player.velocity = player.velocity.normalized() * minf(player.velocity.length() * (1.0 + boost_pct), 840.0)
-		VFXManager.spawn_burst(player.global_position, Color(0.35, 1.0, 0.65), 6, 120.0, Vector2.RIGHT, 360.0)
+func _on_enemy_rammed(enemy_var: Variant, charge_tier: int, killed: bool) -> void:
+	if not RunManager.is_run_active:
+		return
+	if not is_instance_valid(enemy_var) or not (enemy_var is Node2D):
+		return
+	var enemy := enemy_var as Node2D
+	var was_bleeding := _is_enemy_bleeding(enemy)
+	var was_burning := _is_enemy_burning(enemy)
+	var was_chilled := _is_enemy_chilled(enemy)
 
-		if killed and is_instance_valid(enemy) and enemy is Node2D:
-			var enemy_2d := enemy as Node2D
-			var boom_dmg: float = RunManager.get_ram_damage(_hero_base_ram_damage(), maxi(charge_tier, 1)) * (0.75 + 0.2 * float(leech_lv))
-			_spawn_shockwave(enemy_2d.global_position, 68.0 + 10.0 * float(leech_lv), boom_dmg, Color(0.4, 1.0, 0.7))
+	if killed:
+		_handle_enemy_killed(enemy, was_bleeding, false)
+		return
 
-	# APEX FUSION: Singularity Pinball — ramming pulls nearby foes into a trailing vortex!
-	if RunManager.has_fusion("singularity_pinball"):
-		_singularity_timer = SINGULARITY_DURATION
-		var vel: Vector2 = player.velocity if "velocity" in player else Vector2.DOWN
-		var trail_dir := -vel.normalized() if vel.length_squared() > 100.0 else Vector2.DOWN
-		_singularity_center = player.global_position + trail_dir * 30.0
-		_apply_gravity_pull(_singularity_center, SINGULARITY_RADIUS, 78.0)
+	if not _is_enemy_alive(enemy):
+		return
+
+	var hit_dir := Vector2.UP
+	if is_instance_valid(player):
+		var d := enemy.global_position - player.global_position
+		if d.length_squared() > 0.001:
+			hit_dir = d.normalized()
+
+	# Tactical Passive: Iron Spurs -> lv stacks of Bleed + crack front shield
+	var spurs_lv := _passive_level("iron_spurs")
+	if spurs_lv > 0:
+		if enemy.has_method("apply_bleed"):
+			enemy.call("apply_bleed", spurs_lv, 4.0)
+		if "has_front_shield" in enemy and bool(enemy.get("has_front_shield")):
+			var cur_crack := float(enemy.get("shield_cracked_timer")) if "shield_cracked_timer" in enemy else 0.0
+			var was_cracked := cur_crack > 0.0
+			enemy.set("shield_cracked_timer", maxf(cur_crack, 2.5))
+			if not was_cracked:
+				VFXManager.spawn_damage_number(enemy.global_position + Vector2(0.0, -18.0), "SPUR CRACK!", Color(1.0, 0.72, 0.28), true)
+				VFXManager.spawn_burst(enemy.global_position, Color(1.0, 0.72, 0.28), 10, 145.0, hit_dir, 120.0)
+
+	# Ram hits also trigger active on-hit runes & combos
+	_apply_on_hit_runes_and_evolutions(enemy, hit_dir, charge_tier, was_chilled, was_burning)
 
 
 func _on_bullet_grazed(bullet_pos: Vector2) -> void:
-	var graze_lv := _effective_level("phase_graze", ["chrono_surge"])
-	if graze_lv <= 0:
+	if not RunManager.is_run_active or not is_instance_valid(player):
 		return
-	_trigger_phase_graze(bullet_pos, graze_lv)
-
-
-func _trigger_phase_graze(bullet_pos: Vector2, graze_lv: int) -> void:
-	if not is_instance_valid(player):
+	var tempo_lv := _passive_level("tempo_surge")
+	if tempo_lv <= 0:
 		return
-	var focus_refill: float = [0.0, 0.20, 0.30, 0.40][clampi(graze_lv, 0, 3)]
+
+	# Restore 0.25 + 0.10*lv Focus energy
+	var focus_refill := 0.25 + 0.10 * float(tempo_lv)
 	if player.has_method("add_focus_energy"):
-		player.add_focus_energy(focus_refill)
-	if player.has_method("add_charge_tier"):
-		player.add_charge_tier(1)
+		player.call("add_focus_energy", focus_refill)
 
 	AudioManager.play_graze()
-	VFXManager.spawn_burst(bullet_pos, Color(0.45, 0.95, 1.0), 8, 140.0, Vector2.RIGHT, 360.0)
-	VFXManager.spawn_damage_number(player.global_position + Vector2(0, -18), "GRAZE!", Color(0.45, 0.95, 1.0), false)
+	VFXManager.spawn_burst(bullet_pos, Color(0.45, 0.94, 1.0), 7, 130.0, Vector2.ZERO, 360.0)
 
-	# Chrono Surge: check if graze bumped us to Tier 3+ AND fire homing lightning spark!
-	if RunManager.has_fusion("chrono_surge"):
-		var cur_tier: int = int(player.get("charge_tier")) if "charge_tier" in player else 0
-		if cur_tier >= 3:
-			_activate_chrono_overdrive()
-		var target: Node2D = _find_nearest_enemy(player.global_position)
-		var spark_dir: Vector2 = (target.global_position - player.global_position).normalized() if is_instance_valid(target) else Vector2.UP
-		var dmg: float = RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.85, maxi(cur_tier, 2))
-		_spawn_spark_bolt(player.global_position, spark_dir, dmg, target, false, Color(1.0, 0.90, 0.35))
+	# Grant +1 Charge Tier with 0.35s cooldown so one bullet cluster never instant-maxes
+	if _graze_charge_cd <= 0.0:
+		_graze_charge_cd = GRAZE_CHARGE_CD
+		if player.has_method("add_charge_tier"):
+			player.call("add_charge_tier", 1)
+		VFXManager.spawn_damage_number(player.global_position + Vector2(0.0, -18.0), "TEMPO +1!", Color(0.45, 0.94, 1.0), false)
 
 
-func _activate_chrono_overdrive() -> void:
-	_chrono_overdrive_timer = CHRONO_OVERDRIVE_DURATION
-	if is_instance_valid(player):
-		if player.has_method("grant_overdrive"):
-			player.grant_overdrive(CHRONO_OVERDRIVE_DURATION)
-		VFXManager.spawn_burst(player.global_position, Color(0.55, 0.95, 1.0), 14, 180.0, Vector2.RIGHT, 360.0)
-		_add_transient_ring(player.global_position, CHRONO_EAT_RADIUS, Color(0.45, 0.95, 1.0, 0.9), 0.32, false)
+# ------------------------------------------------------------------------------
+# Sustain & Kill Tracking (Vampiric Rune & Blood Chalice)
+# ------------------------------------------------------------------------------
+
+func _handle_enemy_killed(enemy_var: Variant, was_bleeding: bool, was_crit: bool) -> void:
+	if not is_instance_valid(enemy_var) or not (enemy_var is Object):
+		return
+	var eid: int = (enemy_var as Object).get_instance_id()
+	if _counted_kill_ids.has(eid):
+		return
+	_counted_kill_ids[eid] = true
+	if _counted_kill_ids.size() > 600:
+		_counted_kill_ids.clear()
+		_counted_kill_ids[eid] = true
+
+	# 1. Blood Chalice: +1 HP every 28 / 22 / 16 kills
+	var chalice_threshold := RunManager.get_blood_chalice_kill_threshold() if RunManager != null else 0
+	if chalice_threshold > 0:
+		_chalice_kills += 1
+		if _chalice_kills >= chalice_threshold:
+			_chalice_kills -= chalice_threshold
+			if is_instance_valid(player):
+				if player.has_method("heal"):
+					player.call("heal", 1)
+				AudioManager.play_pickup("heal")
+				VFXManager.spawn_damage_number(player.global_position + Vector2(0.0, -24.0), "CHALICE +1 HP", Color(0.96, 0.30, 0.42), true)
+				VFXManager.spawn_burst(player.global_position, Color(0.96, 0.28, 0.40), 12, 135.0, Vector2.ZERO, 360.0)
+				_add_transient_ring(player.global_position, 42.0, Color(0.96, 0.28, 0.40, 0.85), 0.26, false)
+
+	# 2. Vampiric Rune: Bleed or Crit kills build Blood Surge -> 12.0 heals +1 HP
+	var vamp_lv := _rune_level("vampiric_rune")
+	if vamp_lv > 0 and (was_bleeding or was_crit):
+		var gain := 1.0 + 0.4 * float(vamp_lv - 1)
+		_add_blood_surge_charge(gain)
 
 
-func _apply_gravity_pull(center: Vector2, radius: float, strength: float) -> void:
-	for e in get_tree().get_nodes_in_group("enemies"):
-		if not is_instance_valid(e):
+func _add_blood_surge_charge(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	if _rune_level("vampiric_rune") <= 0 and not _has_fusion("reaper_oath"):
+		return
+	_vamp_blood_charge += amount
+	while _vamp_blood_charge >= BLOOD_SURGE_COST:
+		_vamp_blood_charge -= BLOOD_SURGE_COST
+		if is_instance_valid(player):
+			if player.has_method("heal"):
+				player.call("heal", 1)
+			AudioManager.play_pickup("heal")
+			VFXManager.spawn_damage_number(player.global_position + Vector2(0.0, -26.0), "BLOOD SURGE +1 HP", Color(0.98, 0.18, 0.32), true)
+			VFXManager.spawn_burst(player.global_position, Color(0.96, 0.14, 0.28), 16, 155.0, Vector2.ZERO, 360.0)
+			_add_transient_ring(player.global_position, 48.0, Color(0.96, 0.16, 0.30, 0.92), 0.28, false)
+
+
+# ------------------------------------------------------------------------------
+# Active Rune & Evolution Mechanics
+# ------------------------------------------------------------------------------
+
+func _try_chain_lightning_from_hit(source_enemy: Node2D, hit_pos: Vector2, storm_lv: int, charge_tier: int) -> void:
+	var eid := source_enemy.get_instance_id()
+	if _lightning_cd.has(eid):
+		return
+	_lightning_cd[eid] = LIGHTNING_HIT_CD
+	_fire_chain_lightning(hit_pos, source_enemy, storm_lv, charge_tier, 78.0 + float(storm_lv) * 12.0)
+
+
+func _fire_chain_lightning(
+	start_pos: Vector2,
+	exclude_enemy: Node2D,
+	storm_lv: int,
+	charge_tier: int,
+	jump_range: float
+) -> void:
+	var jumps := clampi(storm_lv, 1, 3)
+	var visited: Dictionary = {}
+	if is_instance_valid(exclude_enemy):
+		visited[exclude_enemy.get_instance_id()] = true
+
+	var base_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * (0.24 + 0.08 * float(storm_lv)), maxi(charge_tier, 1))
+	var has_glacial := _has_fusion("glacial_storm")
+	var cur_pos := start_pos
+	var range_sq := jump_range * jump_range
+
+	for _jump_idx in range(jumps):
+		var target := _find_nearest_enemy_excluding(cur_pos, visited, range_sq)
+		if not _is_enemy_alive(target):
+			break
+		visited[target.get_instance_id()] = true
+		var target_pos := target.global_position
+		var was_bleeding := _is_enemy_bleeding(target)
+		var was_chilled := _is_enemy_chilled(target)
+
+		var arc_dmg := base_dmg
+		var arc_color := Color(0.45, 0.94, 1.0)
+		var is_glacial_crit := has_glacial and was_chilled
+		if is_glacial_crit:
+			arc_dmg *= 1.65
+			arc_color = Color(0.75, 0.98, 1.0)
+
+		var hdir := (target_pos - cur_pos).normalized()
+		if hdir.length_squared() < 0.001:
+			hdir = Vector2.UP
+		var res := {}
+		if target.has_method("take_hit"):
+			res = target.call("take_hit", arc_dmg, hdir, "lightning", storm_lv >= 3 or is_glacial_crit, 45.0, charge_tier)
+
+		_add_lightning_arc(cur_pos, target_pos, arc_color, 0.18, 2.6 if is_glacial_crit else 2.0)
+
+		if is_glacial_crit:
+			VFXManager.spawn_burst(target_pos, Color(0.55, 0.96, 1.0), 10, 165.0, Vector2.ZERO, 360.0)
+			VFXManager.spawn_burst(target_pos, Color(1.0, 0.90, 0.36), 6, 145.0, Vector2.ZERO, 360.0)
+			VFXManager.spawn_damage_number(target_pos + Vector2(0.0, -20.0), "GLACIAL ARC!", Color(0.65, 0.98, 1.0), true)
+		else:
+			VFXManager.spawn_burst(target_pos, Color(0.52, 0.94, 1.0), 5, 115.0, hdir, 110.0)
+
+		if bool(res.get("killed", false)):
+			_handle_enemy_killed(target, was_bleeding, bool(res.get("crit", false)) or is_glacial_crit)
+
+		cur_pos = target_pos
+
+
+func _try_void_tether(center: Vector2, void_lv: int, charge_tier: int) -> void:
+	# Spatial bucket key prevents 12 simultaneous flak pellets from stacking 12 pulls on one pixel
+	var cell_key := "%d_%d" % [int(center.x / 24.0), int(center.y / 24.0)]
+	if _void_tether_cd.has(cell_key):
+		return
+	_void_tether_cd[cell_key] = VOID_TETHER_CD
+	_apply_void_tether(center, void_lv, charge_tier)
+
+
+func _apply_void_tether(center: Vector2, void_lv: int, charge_tier: int) -> void:
+	var radius := VOID_RADIUS[clampi(void_lv, 1, 3)]
+	var strength := VOID_STRENGTH[clampi(void_lv, 1, 3)]
+	var has_maul := _has_fusion("abyssal_maul")
+
+	var tree := get_tree()
+	if tree == null:
+		return
+
+	var pulled: Array[Node2D] = []
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not _is_enemy_alive(e_var) or _is_enemy_boss(e_var):
 			continue
-		var dist: float = e.global_position.distance_to(center)
+		var enemy := e_var as Node2D
+		var dist := enemy.global_position.distance_to(center)
 		if dist > 6.0 and dist <= radius:
-			var eff_strength := strength * (0.35 if ("is_boss" in e and bool(e.is_boss)) else 1.0)
-			if e.has_method("apply_pull"):
-				e.apply_pull(center, eff_strength)
+			if enemy.has_method("apply_pull"):
+				enemy.call("apply_pull", center, strength)
 			else:
-				e.global_position = e.global_position.move_toward(center, eff_strength * 0.4)
+				enemy.global_position = enemy.global_position.move_toward(center, strength * 0.45)
+			pulled.append(enemy)
+			if has_maul and enemy.has_method("apply_bleed"):
+				enemy.call("apply_bleed", 2, 4.0)
 
+	_add_transient_ring(center, radius * 0.85, Color(0.66, 0.36, 0.98, 0.78), 0.22, true)
+
+	# Tier-1 Evolution: Abyssal Maul -> Pulled enemies slam into neighbors within 24px for Collision Crush!
+	if has_maul and pulled.size() >= 1:
+		var crush_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.35, maxi(charge_tier, 1))
+		var all_enemies := tree.get_nodes_in_group("enemies")
+		for e_var in pulled:
+			if not _is_enemy_alive(e_var):
+				continue
+			var enemy := e_var as Node2D
+			var eid := enemy.get_instance_id()
+			if _crush_cd.has(eid):
+				continue
+			var slammed := false
+			for other_var in all_enemies:
+				if other_var == enemy or not _is_enemy_alive(other_var):
+					continue
+				var other := other_var as Node2D
+				if enemy.global_position.distance_squared_to(other.global_position) <= 24.0 * 24.0:
+					slammed = true
+					_crush_cd[eid] = CRUSH_ENEMY_CD
+					var slam_dir := (enemy.global_position - other.global_position).normalized()
+					if slam_dir.length_squared() < 0.001:
+						slam_dir = Vector2.UP
+					var was_bleeding := _is_enemy_bleeding(enemy)
+					var res := {}
+					if enemy.has_method("take_hit"):
+						res = enemy.call("take_hit", crush_dmg, slam_dir, "crush", false, 35.0, charge_tier)
+					VFXManager.spawn_burst(enemy.global_position, Color(0.84, 0.24, 0.72), 7, 130.0, Vector2.ZERO, 360.0)
+					VFXManager.spawn_damage_number(enemy.global_position + Vector2(0.0, -18.0), "CRUSH!", Color(0.88, 0.32, 0.76), true)
+					if bool(res.get("killed", false)):
+						_handle_enemy_killed(enemy, was_bleeding, bool(res.get("crit", false)))
+					break
+			if slammed:
+				continue
+
+
+func _try_hemopyre(enemy: Node2D, hit_dir: Vector2, charge_tier: int) -> void:
+	var eid := enemy.get_instance_id()
+	if _hemopyre_cd.has(eid):
+		return
+	_hemopyre_cd[eid] = HEMOPYRE_ENEMY_CD
+
+	var pos := enemy.global_position
+	var burst_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.85, maxi(charge_tier, 1))
+	var splash_dmg := burst_dmg * 0.40
+	var was_bleeding := _is_enemy_bleeding(enemy)
+
+	var main_res := {}
+	if enemy.has_method("take_hit"):
+		main_res = enemy.call("take_hit", burst_dmg, hit_dir, "explosion", true, 65.0, charge_tier)
+	if bool(main_res.get("killed", false)):
+		_handle_enemy_killed(enemy, was_bleeding, bool(main_res.get("crit", false)))
+
+	# Tight 28px blood-ember splash
+	var tree := get_tree()
+	if tree != null:
+		for other_var in tree.get_nodes_in_group("enemies"):
+			if other_var == enemy or not _is_enemy_alive(other_var):
+				continue
+			var other := other_var as Node2D
+			if other.global_position.distance_squared_to(pos) <= 28.0 * 28.0:
+				var o_bleed := _is_enemy_bleeding(other)
+				var sdir := (other.global_position - pos).normalized()
+				var sres := {}
+				if other.has_method("take_hit"):
+					sres = other.call("take_hit", splash_dmg, sdir, "explosion", false, 45.0, charge_tier)
+				if bool(sres.get("killed", false)):
+					_handle_enemy_killed(other, o_bleed, bool(sres.get("crit", false)))
+
+	_add_transient_ring(pos, 28.0, Color(1.0, 0.30, 0.16, 0.92), 0.22, false)
+	VFXManager.spawn_burst(pos, Color(1.0, 0.32, 0.16), 10, 150.0, Vector2.ZERO, 360.0)
+	VFXManager.spawn_damage_number(pos + Vector2(0.0, -22.0), "HEMOPYRE!", Color(1.0, 0.38, 0.20), true)
+	VFXManager.add_camera_shake(0.18, hit_dir)
+
+	# Tier-2 Apex Hybrid: Crimson Sovereign launches 3 aimed non-homing piercing crimson daggers!
+	if _has_fusion("crimson_sovereign"):
+		_launch_soul_reaper_bolts(pos, hit_dir, charge_tier)
+
+
+func _try_frost_shatter(enemy: Node2D, hit_dir: Vector2, charge_tier: int) -> void:
+	var eid := enemy.get_instance_id()
+	if _frost_shatter_cd.has(eid):
+		return
+	_frost_shatter_cd[eid] = FROST_SHATTER_ENEMY_CD
+
+	var pos := enemy.global_position
+	var was_bleeding := _is_enemy_bleeding(enemy)
+	var is_boss := _is_enemy_boss(enemy)
+	var shatter_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 1.45, maxi(charge_tier, 1))
+
+	var res := {}
+	if enemy.has_method("take_hit"):
+		res = enemy.call("take_hit", shatter_dmg, hit_dir, "shatter", true, 70.0, charge_tier)
+
+	if _is_enemy_alive(enemy) and not is_boss and enemy.has_method("apply_stun"):
+		enemy.call("apply_stun", 0.5)
+
+	_add_transient_ring(pos, 24.0, Color(0.62, 0.94, 1.0, 0.92), 0.20, false)
+	VFXManager.spawn_burst(pos, Color(0.55, 0.94, 1.0), 12, 170.0, Vector2.ZERO, 360.0)
+	VFXManager.spawn_burst(pos, Color(1.0, 0.56, 0.22), 6, 130.0, Vector2.ZERO, 360.0)
+	VFXManager.spawn_damage_number(pos + Vector2(0.0, -22.0), "PERMAFROST!", Color(0.64, 0.96, 1.0), true)
+	VFXManager.trigger_hitstop(0.022)
+
+	if bool(res.get("killed", false)):
+		_handle_enemy_killed(enemy, was_bleeding, true)
+
+
+func _try_execute_enemy(enemy: Node2D, hit_dir: Vector2, charge_tier: int, exec_lv: int) -> void:
+	if _is_enemy_boss(enemy):
+		return
+	var max_hp_val: float = float(enemy.get("max_hp")) if "max_hp" in enemy else 0.0
+	var hp_val: float = float(enemy.get("hp")) if "hp" in enemy else 0.0
+	if max_hp_val <= 0.0 or hp_val <= 0.0:
+		return
+	var threshold := EXEC_THRESHOLD[clampi(exec_lv, 1, 3)]
+	if (hp_val / max_hp_val) > threshold:
+		return
+
+	var pos := enemy.global_position
+	var was_bleeding := _is_enemy_bleeding(enemy)
+	var res := {}
+	if enemy.has_method("take_hit"):
+		res = enemy.call("take_hit", 9999.0, hit_dir, "execute", true, 0.0, charge_tier)
+
+	VFXManager.spawn_damage_number(pos + Vector2(0.0, -24.0), "EXECUTE!", Color(0.98, 0.16, 0.28), true)
+	VFXManager.spawn_burst(pos, Color(0.98, 0.16, 0.28), 14, 185.0, Vector2.ZERO, 360.0)
+	VFXManager.trigger_hitstop(0.028)
+
+	if bool(res.get("killed", false)):
+		_handle_enemy_killed(enemy, was_bleeding, true)
+
+	# Tier-1 Evolution: Reaper's Oath -> +4.0 Blood Surge charge & jump 2 Mark stacks to nearest survivor!
+	if _has_fusion("reaper_oath"):
+		_add_blood_surge_charge(4.0)
+		var exclude := {}
+		exclude[enemy.get_instance_id()] = true
+		var next_target := _find_nearest_enemy_excluding(pos, exclude, 280.0 * 280.0)
+		if _is_enemy_alive(next_target):
+			if next_target.has_method("apply_mark"):
+				next_target.call("apply_mark", 2, 6.0)
+			_add_lightning_arc(pos, next_target.global_position, Color(0.98, 0.20, 0.36), 0.22, 2.2)
+			VFXManager.spawn_burst(next_target.global_position, Color(0.98, 0.20, 0.36), 8, 125.0, Vector2.ZERO, 360.0)
+
+	# Tier-2 Apex Hybrid: Crimson Sovereign -> launch 3 aimed piercing ricochet crimson daggers!
+	if _has_fusion("crimson_sovereign"):
+		_launch_soul_reaper_bolts(pos, hit_dir, charge_tier)
+
+
+# ------------------------------------------------------------------------------
+# Tactical Passive: Skill-Timed Parry Guard
+# ------------------------------------------------------------------------------
+
+func _try_skill_parry(parry_lv: int, charge_tier: int) -> void:
+	if not is_instance_valid(player):
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+
+	var ppos := player.global_position
+	var radius := PARRY_RADIUS[clampi(parry_lv, 1, 3)]
+	var rad_sq := radius * radius
+
+	var parried_bullets: Array[Node2D] = []
+	for b_var in tree.get_nodes_in_group("enemy_projectiles"):
+		if not is_instance_valid(b_var) or not (b_var is Node2D):
+			continue
+		var b2d := b_var as Node2D
+		if b2d.global_position.distance_squared_to(ppos) <= rad_sq:
+			parried_bullets.append(b2d)
+
+	# STRICT SKILL PARRY: NEVER trigger when no bullets are in the parry window!
+	if parried_bullets.is_empty():
+		return
+
+	_parry_cd = PARRY_COOLDOWN[clampi(parry_lv, 1, 3)]
+
+	var counter_dmg := RunManager.get_weapon_damage(
+		_hero_base_weapon_damage() * (0.80 + 0.30 * float(parry_lv - 1)),
+		maxi(charge_tier, 1)
+	)
+	var bolts_to_fire := mini(parried_bullets.size(), 5)
+	var fired := 0
+
+	for b2d in parried_bullets:
+		if not is_instance_valid(b2d):
+			continue
+		var bpos := b2d.global_position
+		if b2d.has_method("destroy_bullet"):
+			b2d.call("destroy_bullet", true)
+		else:
+			b2d.queue_free()
+		VFXManager.spawn_burst(bpos, Color(1.0, 0.88, 0.36), 6, 130.0, Vector2.ZERO, 360.0)
+		if fired < bolts_to_fire:
+			fired += 1
+			var b_vel: Vector2 = b2d.get("velocity") if "velocity" in b2d else (bpos - ppos)
+			var bdir := -b_vel.normalized() if b_vel.length_squared() > 0.001 else (bpos - ppos).normalized()
+			if bdir.length_squared() < 0.001:
+				bdir = Vector2.UP
+			_spawn_spark_bolt(bpos, bdir, counter_dmg, null, false, Color(1.0, 0.88, 0.34), false, 1)
+
+	if player.has_method("add_charge_tier"):
+		player.call("add_charge_tier", 1)
+	AudioManager.play_shield_block()
+	VFXManager.trigger_hitstop(0.026)
+	VFXManager.add_camera_shake(0.24, Vector2.UP)
+	VFXManager.spawn_damage_number(ppos + Vector2(0.0, -24.0), "PARRY!", Color(1.0, 0.90, 0.36), true)
+	_add_transient_ring(ppos, radius + 8.0, Color(1.0, 0.90, 0.38, 0.95), 0.24, false)
+
+
+# ------------------------------------------------------------------------------
+# Astral Lance (Tier-1 Evolution: phantom_echo + storm_conduit)
+# ------------------------------------------------------------------------------
+
+func _spawn_astral_rail_line(origin: Vector2, dir: Vector2, charge_tier: int, with_bounce: bool) -> void:
+	if not is_instance_valid(player):
+		return
+	var space := player.get_world_2d().direct_space_state
+	var pts := PackedVector2Array()
+	pts.append(origin)
+
+	var cur_pos := origin
+	var cur_dir := dir.normalized()
+	var max_dist := 860.0 if with_bounce else 230.0
+	var seg_count := 2 if with_bounce else 1
+
+	for _s in range(seg_count):
+		var seg_end := cur_pos + cur_dir * max_dist
+		var hit_wall := false
+		var wall_normal := -cur_dir
+		if space != null:
+			var query := PhysicsRayQueryParameters2D.create(cur_pos, seg_end, 1)
+			query.collide_with_areas = false
+			query.collide_with_bodies = true
+			var hit := space.intersect_ray(query)
+			if not hit.is_empty():
+				seg_end = hit["position"]
+				wall_normal = (hit["normal"] as Vector2).normalized()
+				hit_wall = true
+		pts.append(seg_end)
+		if not hit_wall or not with_bounce:
+			break
+		cur_dir = cur_dir.bounce(wall_normal).normalized()
+		cur_pos = seg_end + wall_normal * 2.0
+
+	var dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.28, maxi(charge_tier, 1))
+	_astral_lines.append({
+		"points": pts,
+		"timer": ASTRAL_LINE_DURATION,
+		"max_time": ASTRAL_LINE_DURATION,
+		"tick_accum": ASTRAL_LINE_TICK * 0.65, # crisp fast initial zap
+		"damage": dmg,
+		"tier": charge_tier,
+	})
+	while _astral_lines.size() > ASTRAL_LINE_MAX_ACTIVE:
+		_astral_lines.pop_front()
+	if is_instance_valid(_vfx_drawer):
+		_vfx_drawer.queue_redraw()
+
+
+func _tick_astral_line_zap(line: Dictionary) -> void:
+	var pts: PackedVector2Array = line["points"]
+	if pts.size() < 2:
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+
+	var zap_dmg := float(line["damage"])
+	var tier := int(line["tier"])
+	var has_glacial := _has_fusion("glacial_storm")
+	var zapped_ids: Dictionary = {}
+
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not _is_enemy_alive(e_var):
+			continue
+		var enemy := e_var as Node2D
+		var eid := enemy.get_instance_id()
+		if zapped_ids.has(eid):
+			continue
+		var epos := enemy.global_position
+		var erad: float = float(enemy.get("collision_radius")) if enemy.get("collision_radius") != null else 12.0
+		var hit_radius := erad + 6.0
+
+		for seg_i in range(pts.size() - 1):
+			var a := pts[seg_i]
+			var b := pts[seg_i + 1]
+			var closest := Geometry2D.get_closest_point_to_segment(epos, a, b)
+			if epos.distance_squared_to(closest) <= hit_radius * hit_radius:
+				zapped_ids[eid] = true
+				var was_bleeding := _is_enemy_bleeding(enemy)
+				var is_glacial_crit := has_glacial and _is_enemy_chilled(enemy)
+				var dmg := zap_dmg * (1.75 if is_glacial_crit else 1.0)
+				var hdir := (epos - closest).normalized()
+				if hdir.length_squared() < 0.001:
+					hdir = Vector2.UP
+				var res := {}
+				if enemy.has_method("take_hit"):
+					res = enemy.call("take_hit", dmg, hdir, "lightning", is_glacial_crit, 25.0, tier)
+				_add_lightning_arc(closest, epos, Color(0.68, 0.78, 1.0), 0.14, 1.8)
+				VFXManager.spawn_burst(epos, Color(0.68, 0.78, 1.0), 4, 95.0, hdir, 120.0)
+				if bool(res.get("killed", false)):
+					_handle_enemy_killed(enemy, was_bleeding, bool(res.get("crit", false)) or is_glacial_crit)
+				break
+
+
+# ------------------------------------------------------------------------------
+# Tier-2 Apex Hybrids (Eclipse Singularity, Tempest of Ruin, Crimson Sovereign)
+# ------------------------------------------------------------------------------
+
+func _summon_eclipse_core(origin: Vector2, dir: Vector2, charge_tier: int) -> void:
+	var core_pos := _clamp_to_arena(origin + dir * 85.0, 26.0)
+	_eclipse_core = {
+		"pos": core_pos,
+		"timer": ECLIPSE_DURATION,
+		"max_time": ECLIPSE_DURATION,
+		"tick_accum": 0.0,
+		"angle": 0.0,
+		"tier": maxi(charge_tier, 1),
+	}
+	_add_transient_ring(core_pos, 52.0, Color(1.0, 0.72, 0.24, 0.85), 0.25, true)
+	VFXManager.spawn_burst(core_pos, Color(1.0, 0.74, 0.24), 10, 130.0, Vector2.ZERO, 360.0)
+	if is_instance_valid(_vfx_drawer):
+		_vfx_drawer.queue_redraw()
+
+
+func _tick_eclipse_core(delta: float) -> void:
+	var pos: Vector2 = _eclipse_core["pos"]
+	_eclipse_core["timer"] = float(_eclipse_core["timer"]) - delta
+	_eclipse_core["angle"] = float(_eclipse_core["angle"]) + delta * 5.2
+	_eclipse_core["tick_accum"] = float(_eclipse_core["tick_accum"]) + delta
+
+	var tree := get_tree()
+	if tree != null:
+		var enemies := tree.get_nodes_in_group("enemies")
+		for e_var in enemies:
+			if not _is_enemy_alive(e_var) or _is_enemy_boss(e_var):
+				continue
+			var enemy := e_var as Node2D
+			var dist := enemy.global_position.distance_to(pos)
+			if dist > 8.0 and dist <= ECLIPSE_PULL_RADIUS:
+				if enemy.has_method("apply_pull"):
+					enemy.call("apply_pull", pos, 155.0 * delta)
+				else:
+					enemy.global_position = enemy.global_position.move_toward(pos, 100.0 * delta)
+
+		if float(_eclipse_core["tick_accum"]) >= ECLIPSE_TICK_INTERVAL:
+			_eclipse_core["tick_accum"] = float(_eclipse_core["tick_accum"]) - ECLIPSE_TICK_INTERVAL
+			var potency := _status_potency()
+			var burn_dps := (7.0 + 4.0 * 3.0) * potency
+			for e_var in enemies:
+				if not _is_enemy_alive(e_var):
+					continue
+				var enemy := e_var as Node2D
+				if enemy.global_position.distance_squared_to(pos) <= 50.0 * 50.0:
+					if enemy.has_method("apply_bleed"):
+						enemy.call("apply_bleed", 1, 4.0)
+					if enemy.has_method("apply_burn"):
+						enemy.call("apply_burn", burn_dps, 3.5)
+
+	if float(_eclipse_core["timer"]) <= 0.0:
+		var tier: int = int(_eclipse_core["tier"])
+		_eclipse_core.clear()
+		_implode_eclipse_core(pos, tier)
+
+
+func _implode_eclipse_core(pos: Vector2, tier: int) -> void:
+	var implode_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 1.20, maxi(tier, 2))
+	var tree := get_tree()
+	if tree != null:
+		for e_var in tree.get_nodes_in_group("enemies"):
+			if not _is_enemy_alive(e_var):
+				continue
+			var enemy := e_var as Node2D
+			if enemy.global_position.distance_squared_to(pos) <= ECLIPSE_IMPLODE_RADIUS * ECLIPSE_IMPLODE_RADIUS:
+				var was_bleeding := _is_enemy_bleeding(enemy)
+				var hdir := (enemy.global_position - pos).normalized()
+				if hdir.length_squared() < 0.001:
+					hdir = Vector2.UP
+				var res := {}
+				if enemy.has_method("take_hit"):
+					res = enemy.call("take_hit", implode_dmg, hdir, "explosion", true, 120.0, tier)
+				if bool(res.get("killed", false)):
+					_handle_enemy_killed(enemy, was_bleeding, bool(res.get("crit", false)))
+
+	AudioManager.play_shockwave()
+	VFXManager.add_camera_shake(0.36, Vector2.UP)
+	VFXManager.trigger_hitstop(0.028)
+	VFXManager.spawn_burst(pos, Color(1.0, 0.76, 0.24), 18, 210.0, Vector2.ZERO, 360.0)
+	VFXManager.spawn_burst(pos, Color(0.95, 0.22, 0.34), 12, 165.0, Vector2.ZERO, 360.0)
+	VFXManager.spawn_damage_number(pos + Vector2(0.0, -20.0), "ECLIPSE!", Color(1.0, 0.80, 0.28), true)
+	_add_transient_ring(pos, ECLIPSE_IMPLODE_RADIUS, Color(1.0, 0.76, 0.24, 0.95), 0.28, false)
+	_add_transient_ring(pos, 64.0, Color(0.92, 0.22, 0.36, 0.85), 0.20, true)
+
+
+func _fire_tempest_storm_lances(origin: Vector2, reflected_dir: Vector2, charge_tier: int) -> void:
+	if not is_instance_valid(player):
+		return
+	var space := player.get_world_2d().direct_space_state
+	var tree := get_tree()
+	var base_dir := reflected_dir.normalized() if reflected_dir.length_squared() > 0.001 else Vector2.UP
+	var base_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.85, maxi(charge_tier, 2))
+	var potency := _status_potency()
+
+	for angle_off in [-0.22, 0.22]:
+		var cur_pos := origin + base_dir * 4.0
+		var cur_dir := base_dir.rotated(angle_off).normalized()
+		var hit_ids: Dictionary = {}
+
+		for seg_idx in range(2):
+			var seg_end := cur_pos + cur_dir * 780.0
+			var hit_wall := false
+			var wall_normal := -cur_dir
+			if space != null:
+				var query := PhysicsRayQueryParameters2D.create(cur_pos, seg_end, 1)
+				query.collide_with_areas = false
+				query.collide_with_bodies = true
+				var hit := space.intersect_ray(query)
+				if not hit.is_empty():
+					seg_end = hit["position"]
+					wall_normal = (hit["normal"] as Vector2).normalized()
+					hit_wall = true
+
+			_add_lightning_arc(cur_pos, seg_end, Color(0.55, 0.96, 1.0), 0.22, 2.8)
+
+			if tree != null:
+				for e_var in tree.get_nodes_in_group("enemies"):
+					if not _is_enemy_alive(e_var):
+						continue
+					var target := e_var as Node2D
+					var eid := target.get_instance_id()
+					if hit_ids.has(eid):
+						continue
+					var tpos := target.global_position
+					var erad: float = float(target.get("collision_radius")) if target.get("collision_radius") != null else 12.0
+					var closest := Geometry2D.get_closest_point_to_segment(tpos, cur_pos, seg_end)
+					if tpos.distance_to(closest) <= 5.5 + erad * 0.50:
+						hit_ids[eid] = true
+						var was_bleeding := _is_enemy_bleeding(target)
+						var was_chilled := _is_enemy_chilled(target)
+						var dmg := base_dmg * (1.65 if was_chilled else 1.0)
+						var res := {}
+						if target.has_method("take_hit"):
+							res = target.call("take_hit", dmg, cur_dir, "lightning", was_chilled, 60.0, charge_tier, true)
+						if _is_enemy_alive(target) and target.has_method("apply_chill"):
+							target.call("apply_chill", 3.2, RIME_SLOW[3], RIME_BRITTLE[3] * potency)
+						VFXManager.spawn_burst(tpos, Color(0.55, 0.96, 1.0), 9, 155.0, cur_dir, 90.0)
+						if was_chilled:
+							VFXManager.spawn_damage_number(tpos + Vector2(0.0, -20.0), "STORM LANCE!", Color(0.62, 0.98, 1.0), true)
+						if bool(res.get("killed", false)):
+							_handle_enemy_killed(target, was_bleeding, true)
+
+			if not hit_wall:
+				break
+			cur_dir = cur_dir.bounce(wall_normal).normalized()
+			cur_pos = seg_end + wall_normal * 2.0
+
+
+func _launch_soul_reaper_bolts(origin: Vector2, aim_dir: Vector2, charge_tier: int) -> void:
+	var dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.55, maxi(charge_tier, 1))
+	var base_dir := aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.UP
+	for ang in [-0.26, 0.0, 0.26]:
+		var dir := base_dir.rotated(ang).normalized()
+		_spawn_spark_bolt(origin + dir * 6.0, dir, dmg, null, true, Color(0.96, 0.14, 0.28), true, 1)
+
+
+func _on_soul_reaper_bolt_hit(body_var: Variant, bolt_id: int) -> void:
+	if not RunManager.is_run_active:
+		return
+	if not is_instance_valid(body_var) or not (body_var is Node2D):
+		return
+	var body := body_var as Node2D
+	if not body.is_in_group("enemies"):
+		return
+	var key := "%d_%d" % [bolt_id, body.get_instance_id()]
+	if _reaper_bolt_hits.has(key):
+		return
+	_reaper_bolt_hits[key] = true
+	if _reaper_bolt_hits.size() > 300:
+		_reaper_bolt_hits.clear()
+
+	if _is_enemy_alive(body):
+		if body.has_method("apply_mark"):
+			body.call("apply_mark", 1, 6.0)
+		_add_blood_surge_charge(1.2)
+		VFXManager.spawn_burst(body.global_position, Color(0.98, 0.16, 0.30), 6, 120.0, Vector2.ZERO, 360.0)
+	else:
+		_handle_enemy_killed(body, _is_enemy_bleeding(body), true)
+		_add_blood_surge_charge(2.0)
+
+
+# ------------------------------------------------------------------------------
+# Projectile & Target Query Helpers
+# ------------------------------------------------------------------------------
 
 func _spawn_spark_bolt(
 	origin: Vector2,
@@ -433,89 +1207,116 @@ func _spawn_spark_bolt(
 	damage: float,
 	homing_target: Node = null,
 	pierce_one: bool = false,
-	tint: Color = Color(0.35, 0.92, 1.0)
+	tint: Color = Color(0.35, 0.92, 1.0),
+	is_soul_reaper: bool = false,
+	wall_bounces: int = 0
 ) -> void:
 	if not is_instance_valid(entities_root):
 		return
-	var script_res := load("res://src/entities/player/weapons/spark_bolt.gd")
-	if script_res == null:
+	if _spark_bolt_script == null and ResourceLoader.exists(SPARK_BOLT_SCRIPT_PATH):
+		_spark_bolt_script = load(SPARK_BOLT_SCRIPT_PATH)
+	if _spark_bolt_script == null:
 		return
-	var bolt: Node2D = script_res.new() as Node2D
-	if bolt == null:
+	var bolt_var: Variant = _spark_bolt_script.new()
+	if not is_instance_valid(bolt_var) or not (bolt_var is Node2D):
 		return
+	var bolt := bolt_var as Node2D
 	bolt.global_position = origin
 	entities_root.add_child(bolt)
 	if bolt.has_method("setup"):
-		bolt.setup(dir, damage, homing_target, 560.0, 1 if pierce_one else 0, tint)
+		bolt.call("setup", dir, damage, homing_target, 560.0, 1 if pierce_one else 0, tint, wall_bounces)
+	if is_soul_reaper and bolt.has_signal("body_entered"):
+		bolt.connect("body_entered", _on_soul_reaper_bolt_hit.bind(bolt.get_instance_id()))
 
 
-func _spawn_shockwave(origin: Vector2, max_radius: float, damage: float, color: Color) -> void:
-	AudioManager.play_shockwave()
-	var ring := VFXManager.spawn_shockwave_ring(origin, max_radius, color, 0.25, damage, true)
-	if ring != null:
-		return
-
-	# Safe fallback if shockwave_ring.gd is unavailable
-	for b in get_tree().get_nodes_in_group("enemy_projectiles"):
-		if is_instance_valid(b) and b.global_position.distance_to(origin) <= max_radius:
-			b.queue_free()
-	for e in get_tree().get_nodes_in_group("enemies"):
-		if is_instance_valid(e) and e.global_position.distance_to(origin) <= max_radius:
-			if e.has_method("take_hit"):
-				var hdir: Vector2 = (e.global_position - origin).normalized()
-				e.take_hit(damage, hdir, "weapon", false, 90.0, 1)
-
-
-func _find_nearest_enemy(origin: Vector2) -> Node2D:
+func _find_nearest_enemy_excluding(origin: Vector2, exclude_ids: Dictionary, max_dist_sq: float) -> Node2D:
+	var tree := get_tree()
+	if tree == null:
+		return null
 	var best: Node2D = null
-	var best_d2: float = INF
-	for e in get_tree().get_nodes_in_group("enemies"):
-		if not is_instance_valid(e) or not (e is Node2D):
+	var best_d2 := max_dist_sq
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not _is_enemy_alive(e_var):
 			continue
-		var enemy_2d := e as Node2D
-		var d2: float = origin.distance_squared_to(enemy_2d.global_position)
+		var enemy := e_var as Node2D
+		if exclude_ids.has(enemy.get_instance_id()):
+			continue
+		var d2 := origin.distance_squared_to(enemy.global_position)
 		if d2 < best_d2:
 			best_d2 = d2
-			best = enemy_2d
+			best = enemy
 	return best
 
 
-func _cryo_slow_for_level(lv: int) -> float:
-	match clampi(lv, 1, 3):
-		1:
-			return 0.30
-		2:
-			return 0.45
-		_:
-			return 0.60
+func _find_priority_storm_targets(origin: Vector2, count: int, max_dist_sq: float) -> Array[Node2D]:
+	var tree := get_tree()
+	var result: Array[Node2D] = []
+	if tree == null:
+		return result
+
+	var candidates: Array[Dictionary] = []
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not _is_enemy_alive(e_var):
+			continue
+		var enemy := e_var as Node2D
+		var d2 := origin.distance_squared_to(enemy.global_position)
+		if d2 > max_dist_sq:
+			continue
+		var priority := 0
+		if _is_enemy_chilled(enemy) or _is_enemy_marked(enemy):
+			priority = 1
+		candidates.append({"enemy": enemy, "prio": priority, "d2": d2})
+
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["prio"]) != int(b["prio"]):
+			return int(a["prio"]) > int(b["prio"])
+		return float(a["d2"]) < float(b["d2"])
+	)
+
+	for i in range(mini(count, candidates.size())):
+		var e_ref: Variant = candidates[i].get("enemy")
+		if _is_enemy_alive(e_ref):
+			result.append(e_ref as Node2D)
+	return result
 
 
-func _spread_angles(count: int, step_rad: float) -> Array[float]:
-	var out: Array[float] = []
-	if count <= 1:
-		out.append(0.0)
-		return out
-	var start := -step_rad * 0.5 * float(count - 1)
-	for i in range(count):
-		out.append(start + step_rad * float(i))
-	return out
+func _clamp_to_arena(pos: Vector2, margin: float) -> Vector2:
+	if is_instance_valid(arena) and arena.has_method("clamp_point_inside_arena"):
+		return arena.call("clamp_point_inside_arena", pos, margin)
+	return pos.clamp(Vector2(28.0 + margin, 56.0 + margin), Vector2(332.0 - margin, 612.0 - margin))
 
 
-func _split_shot_angles(lv: int) -> Array[float]:
-	var out: Array[float] = []
-	match clampi(lv, 1, 3):
-		1:
-			out.append(0.22 * _split_flip)
-			_split_flip = -_split_flip
-		2:
-			out.append(-0.24)
-			out.append(0.24)
-		_:
-			out.append(-0.30)
-			out.append(0.30)
-			out.append(0.14 * _split_flip)
-			_split_flip = -_split_flip
-	return out
+# ------------------------------------------------------------------------------
+# Crisp Procedural VFX Helpers & TraitEffectDrawer Rendering
+# ------------------------------------------------------------------------------
+
+func _add_lightning_arc(from_pos: Vector2, to_pos: Vector2, color: Color, duration: float = 0.18, width: float = 2.0) -> void:
+	_lightning_arcs.append({
+		"points": _build_jagged_lightning(from_pos, to_pos),
+		"color": color,
+		"timer": 0.0,
+		"duration": duration,
+		"width": width,
+	})
+	if is_instance_valid(_vfx_drawer):
+		_vfx_drawer.queue_redraw()
+
+
+func _build_jagged_lightning(a: Vector2, b: Vector2) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	pts.append(a)
+	var seg := b - a
+	var seg_len := seg.length()
+	if seg_len > 14.0:
+		var steps := clampi(int(seg_len / 20.0), 3, 9)
+		var perp := Vector2(-seg.y, seg.x) / seg_len
+		var amp := clampf(seg_len * 0.09, 4.5, 13.0)
+		for i in range(1, steps):
+			var frac := float(i) / float(steps)
+			var jitter := randf_range(-amp, amp)
+			pts.append(a.lerp(b, frac) + perp * jitter)
+	pts.append(b)
+	return pts
 
 
 func _add_transient_ring(pos: Vector2, max_radius: float, color: Color, duration: float, inward: bool) -> void:
@@ -527,46 +1328,81 @@ func _add_transient_ring(pos: Vector2, max_radius: float, color: Color, duration
 		"duration": duration,
 		"inward": inward,
 	})
+	if is_instance_valid(_vfx_drawer):
+		_vfx_drawer.queue_redraw()
 
 
 func draw_effects(canvas: Node2D) -> void:
-	# 1. Cryo Wake frost pools
-	for node_data in _cryo_nodes:
-		var pos: Vector2 = node_data["pos"]
-		var alpha: float = clampf(float(node_data["timer"]) / maxf(float(node_data["max_time"]), 0.01), 0.0, 1.0)
-		var fill_col := Color(0.35, 0.82, 1.0, 0.22 * alpha)
-		var rim_col := Color(0.75, 0.96, 1.0, 0.58 * alpha)
-		canvas.draw_circle(pos, CRYO_NODE_RADIUS, fill_col)
-		canvas.draw_arc(pos, CRYO_NODE_RADIUS, 0.0, TAU, 14, rim_col, 1.5)
-		# Tiny frost crystal cross in the center
-		var arm := 6.0 * (0.6 + 0.4 * alpha)
-		canvas.draw_line(pos + Vector2(-arm, 0), pos + Vector2(arm, 0), rim_col, 1.2)
-		canvas.draw_line(pos + Vector2(0, -arm), pos + Vector2(0, arm), rim_col, 1.2)
+	_draw_astral_lines(canvas)
+	_draw_eclipse_core(canvas)
+	_draw_lightning_arcs(canvas)
+	_draw_transient_rings(canvas)
 
-	# 2. Singularity Pinball vortex swirl
-	if _singularity_timer > 0.0:
-		var fade := clampf(_singularity_timer / 0.5, 0.0, 1.0)
-		var outer_col := Color(0.68, 0.32, 1.0, 0.35 * fade)
-		var core_col := Color(0.95, 0.55, 1.0, 0.72 * fade)
-		canvas.draw_circle(_singularity_center, 18.0, Color(0.35, 0.12, 0.6, 0.35 * fade))
-		for k in range(3):
-			var a0 := _singularity_angle + float(k) * (TAU / 3.0)
-			canvas.draw_arc(_singularity_center, 34.0, a0, a0 + 1.35, 12, core_col, 2.2)
-			canvas.draw_arc(_singularity_center, 58.0, -a0, -a0 + 1.15, 12, outer_col, 1.6)
 
-	# 3. Chrono Surge overdrive bullet-eating shield
-	if _chrono_overdrive_timer > 0.0 and is_instance_valid(player):
-		var ppos: Vector2 = player.global_position
-		var ratio := clampf(_chrono_overdrive_timer / CHRONO_OVERDRIVE_DURATION, 0.0, 1.0)
-		var col := Color(0.45, 0.96, 1.0, 0.75 * ratio)
-		canvas.draw_circle(ppos, CHRONO_EAT_RADIUS, Color(0.35, 0.9, 1.0, 0.14 * ratio))
-		canvas.draw_arc(ppos, CHRONO_EAT_RADIUS, 0.0, TAU, 24, col, 2.5)
-		canvas.draw_arc(ppos, CHRONO_EAT_RADIUS - 8.0, 0.0, TAU, 20, Color(1.0, 0.92, 0.55, 0.65 * ratio), 1.5)
+func _draw_lightning_arcs(canvas: Node2D) -> void:
+	for arc in _lightning_arcs:
+		var pts: PackedVector2Array = arc["points"]
+		if pts.size() < 2:
+			continue
+		var t := clampf(float(arc["timer"]) / maxf(float(arc["duration"]), 0.01), 0.0, 1.0)
+		var alpha := clampf(1.0 - t * t, 0.0, 1.0)
+		var base_col: Color = arc["color"]
+		var w := float(arc["width"])
 
-	# 4. Transient rings (Gravity Snare pull / Shatter Nova burst)
-	for r in _transient_rings:
-		var t: float = clampf(float(r["timer"]) / maxf(float(r["duration"]), 0.01), 0.0, 1.0)
-		var rad: float = lerpf(float(r["max_radius"]), 8.0, t) if bool(r["inward"]) else lerpf(10.0, float(r["max_radius"]), t)
-		var col: Color = r["color"]
+		var glow_col := Color(base_col.r, base_col.g, base_col.b, 0.42 * alpha)
+		var mid_col := Color(lerpf(base_col.r, 1.0, 0.35), lerpf(base_col.g, 0.94, 0.35), lerpf(base_col.b, 0.55, 0.25), 0.92 * alpha)
+		var core_col := Color(1.0, 0.96, 0.78, alpha)
+
+		canvas.draw_polyline(pts, glow_col, w * 2.5 * alpha)
+		canvas.draw_polyline(pts, mid_col, maxf(1.2, w * alpha))
+		canvas.draw_polyline(pts, core_col, maxf(0.9, w * 0.48 * alpha))
+
+
+func _draw_astral_lines(canvas: Node2D) -> void:
+	for line in _astral_lines:
+		var pts: PackedVector2Array = line["points"]
+		if pts.size() < 2:
+			continue
+		var fade := clampf(float(line["timer"]) / maxf(float(line["max_time"]), 0.01), 0.0, 1.0)
+		var alpha := clampf(fade * 1.4, 0.0, 1.0)
+		var outer_col := Color(0.54, 0.62, 1.0, 0.30 * alpha)
+		var mid_col := Color(0.68, 0.88, 1.0, 0.76 * alpha)
+		var core_col := Color(1.0, 0.96, 0.82, 0.88 * alpha)
+
+		canvas.draw_polyline(pts, outer_col, 6.5 * alpha)
+		canvas.draw_polyline(pts, mid_col, 2.4 * alpha)
+
+		# Subtle animated electric crackle filament along the astral path
+		for seg_i in range(pts.size() - 1):
+			var crackle := _build_jagged_lightning(pts[seg_i], pts[seg_i + 1])
+			canvas.draw_polyline(crackle, core_col, 1.15 * alpha)
+
+
+func _draw_eclipse_core(canvas: Node2D) -> void:
+	if _eclipse_core.is_empty():
+		return
+	var pos: Vector2 = _eclipse_core["pos"]
+	var timer: float = float(_eclipse_core["timer"])
+	var max_t: float = maxf(float(_eclipse_core["max_time"]), 0.01)
+	var progress := clampf(1.0 - (timer / max_t), 0.0, 1.0)
+	var ang: float = float(_eclipse_core["angle"])
+	var pulse := 1.0 + 0.12 * sin(ang * 2.4)
+
+	var outer_r := lerpf(34.0, 22.0, progress) * pulse
+	canvas.draw_circle(pos, outer_r, Color(0.18, 0.04, 0.10, 0.34))
+	canvas.draw_circle(pos, 11.5 * pulse, Color(0.05, 0.02, 0.06, 0.92))
+	canvas.draw_arc(pos, 12.5 * pulse, 0.0, TAU, 20, Color(1.0, 0.78, 0.24, 0.95), 2.2)
+
+	for k in range(2):
+		var a0 := ang + float(k) * PI
+		canvas.draw_arc(pos, outer_r, a0, a0 + 1.55, 14, Color(1.0, 0.72, 0.22, 0.85), 2.0)
+		canvas.draw_arc(pos, outer_r + 12.0, -a0, -a0 + 1.25, 14, Color(0.95, 0.22, 0.34, 0.62), 1.6)
+
+
+func _draw_transient_rings(canvas: Node2D) -> void:
+	for ring in _transient_rings:
+		var t := clampf(float(ring["timer"]) / maxf(float(ring["duration"]), 0.01), 0.0, 1.0)
+		var rad := lerpf(float(ring["max_radius"]), 8.0, t) if bool(ring["inward"]) else lerpf(10.0, float(ring["max_radius"]), t)
+		var col: Color = ring["color"]
 		col.a *= (1.0 - t)
-		canvas.draw_arc(r["pos"], rad, 0.0, TAU, 20, col, 2.4 * (1.0 - t * 0.5))
+		canvas.draw_arc(ring["pos"], rad, 0.0, TAU, 22, col, maxf(1.0, 2.3 * (1.0 - t * 0.45)))

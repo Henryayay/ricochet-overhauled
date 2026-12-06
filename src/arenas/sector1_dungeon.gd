@@ -8,6 +8,11 @@ const SPRITE_LIBRARY_PATH := "res://src/resources/sprite_library.gd"
 
 var _wall_body: StaticBody2D = null
 var _bumpers_root: Node2D = null
+var _layout_bumpers_root: Node2D = null
+var _event_props_root: Node2D = null
+var _layout_bumper_positions: Array[Vector2] = []
+var _cursed_altar_pos: Vector2 = Vector2(-999.0, -999.0)
+var _blood_moon_active: bool = false
 var _arena_poly: PackedVector2Array = PackedVector2Array()
 var _wall_flashes: Array[Dictionary] = []
 var _floor_scorches: Array[Dictionary] = []
@@ -33,6 +38,16 @@ func _ready() -> void:
 		_bumpers_root = Node2D.new()
 		_bumpers_root.name = "TempBumpers"
 		add_child(_bumpers_root)
+	_layout_bumpers_root = get_node_or_null("LayoutBumpers")
+	if _layout_bumpers_root == null:
+		_layout_bumpers_root = Node2D.new()
+		_layout_bumpers_root.name = "LayoutBumpers"
+		add_child(_layout_bumpers_root)
+	_event_props_root = get_node_or_null("EventProps")
+	if _event_props_root == null:
+		_event_props_root = Node2D.new()
+		_event_props_root.name = "EventProps"
+		add_child(_event_props_root)
 	queue_redraw()
 
 
@@ -104,17 +119,139 @@ func _process(delta: float) -> void:
 		f["life"] = float(f["life"]) - delta
 		if float(f["life"]) <= 0.0:
 			_wall_flashes.remove_at(i)
+	for i in range(_floor_scorches.size() - 1, -1, -1):
+		var sc: Dictionary = _floor_scorches[i]
+		sc["age"] = float(sc.get("age", 0.0)) + delta
+		if bool(sc.get("fading", false)):
+			var fa := float(sc.get("fade_alpha", 1.0)) - delta * 0.85
+			if fa <= 0.0:
+				_floor_scorches.remove_at(i)
+			else:
+				sc["fade_alpha"] = fa
 	queue_redraw()
 
 
-func add_floor_scorch(world_pos: Vector2, radius: float = 10.0, tint: Color = Color(0.55, 0.14, 0.12)) -> void:
-	var lp := to_local(world_pos)
+func _is_organic_blood_tint(tint: Color) -> bool:
+	# Constructs (cyan Rune Totem, golden Crystal Warden, neutral stone/grey) leave dark ash/soot scorches
+	if tint.g >= 0.50:
+		return false
+	var spread := maxf(tint.r, maxf(tint.g, tint.b)) - minf(tint.r, minf(tint.g, tint.b))
+	if spread < 0.14:
+		return false
+	return tint.r >= 0.35
+
+
+func add_floor_scorch(
+	world_pos: Vector2,
+	radius: float = 10.0,
+	tint: Color = Color(0.55, 0.14, 0.12),
+	hit_dir: Vector2 = Vector2.ZERO
+) -> void:
+	var lp := to_local(world_pos).round()
+	var is_blood := _is_organic_blood_tint(tint)
+	var spray_dir := hit_dir.normalized() if hit_dir.length_squared() > 0.001 else Vector2.from_angle(_rng.randf_range(0.0, TAU))
+	var r_scale := clampf(radius / 10.0, 0.78, 2.05)
+
+	# 1. Irregular coagulated central pool (6-10 overlapping pixel-snapped micro-rectangles, never a circle)
+	var pool_rects: Array[Dictionary] = []
+	var pool_count := _rng.randi_range(6, 10)
+	var base_angle := spray_dir.angle()
+	for i in range(pool_count):
+		var lobe_ang := base_angle + _rng.randf_range(-PI, PI)
+		var dist := _rng.randf_range(0.0, 5.2 * r_scale)
+		var bias := spray_dir * _rng.randf_range(0.0, 3.2 * r_scale)
+		var rw := roundf(clampf(float(_rng.randi_range(3, 6)) * lerpf(1.05, r_scale * 1.25, 0.50), 3.0, 9.0))
+		var rh := roundf(clampf(float(_rng.randi_range(2, 4)) * lerpf(1.05, r_scale * 1.25, 0.50), 2.0, 7.0))
+		if _rng.randf() < 0.45:
+			var tmp := rw
+			rw = rh
+			rh = tmp
+		var px := roundf(lp.x + cos(lobe_ang) * dist + bias.x - rw * 0.5)
+		var py := roundf(lp.y + sin(lobe_ang) * dist + bias.y - rh * 0.5)
+		var center_world := to_global(Vector2(px + rw * 0.5, py + rh * 0.5))
+		if not is_point_inside_arena(center_world, 3.0):
+			continue
+		pool_rects.append({
+			"rect": Rect2(px, py, rw, rh),
+			"shade": 0 if (i < 2 or _rng.randf() < 0.35) else 1,
+		})
+
+	# 2. Directional arterial spray fan along hit_dir (±38 deg, radius*1.4 .. radius*3.4)
+	var spray_rects: Array[Dictionary] = []
+	var spray_count := _rng.randi_range(6, 14)
+	var max_fan := deg_to_rad(38.0)
+	for _j in range(spray_count):
+		var fan_ang := base_angle + _rng.randf_range(-max_fan, max_fan)
+		var dir_vec := Vector2.from_angle(fan_ang)
+		var dist_frac := _rng.randf()
+		var dist := lerpf(radius * 1.4, radius * 3.4, dist_frac)
+		var sw := 1.0
+		var sh := 1.0
+		if dist_frac < 0.42:
+			if absf(dir_vec.x) >= absf(dir_vec.y):
+				sw = float(_rng.randi_range(2, 3))
+				sh = float(_rng.randi_range(1, 2))
+			else:
+				sw = float(_rng.randi_range(1, 2))
+				sh = float(_rng.randi_range(2, 3))
+		elif dist_frac < 0.74:
+			if _rng.randf() < 0.55:
+				sw = 2.0
+				sh = 2.0
+			elif absf(dir_vec.x) >= absf(dir_vec.y):
+				sw = 2.0
+				sh = 1.0
+			else:
+				sw = 1.0
+				sh = 2.0
+		var sx := roundf(lp.x + dir_vec.x * dist - sw * 0.5)
+		var sy := roundf(lp.y + dir_vec.y * dist - sh * 0.5)
+		var s_world := to_global(Vector2(sx + sw * 0.5, sy + sh * 0.5))
+		if not is_point_inside_arena(s_world, 3.0):
+			continue
+		spray_rects.append({
+			"rect": Rect2(sx, sy, sw, sh),
+			"t": dist_frac,
+		})
+
+	# 3. 2-4 tiny fresh wet crimson sheen pixels inside the central pool
+	var sheen_rects: Array[Rect2] = []
+	if not pool_rects.is_empty():
+		var sheen_count := _rng.randi_range(2, 4)
+		for _k in range(sheen_count):
+			var host: Rect2 = pool_rects[_rng.randi_range(0, pool_rects.size() - 1)]["rect"]
+			var hx := roundf(host.position.x + _rng.randf_range(0.0, maxf(0.0, host.size.x - 1.0)))
+			var hy := roundf(host.position.y + _rng.randf_range(0.0, maxf(0.0, host.size.y - 1.0)))
+			var hw := 2.0 if (host.size.x >= 3.0 and _rng.randf() < 0.35) else 1.0
+			sheen_rects.append(Rect2(hx, hy, hw, 1.0))
+
 	_floor_scorches.append({
 		"pos": lp,
 		"r": radius,
 		"col": tint,
+		"is_blood": is_blood,
+		"pool": pool_rects,
+		"spray": spray_rects,
+		"sheen": sheen_rects,
+		"age": 0.0,
+		"fading": false,
+		"fade_alpha": 1.0,
 	})
-	while _floor_scorches.size() > 26:
+
+	# Cap active non-fading stains at 36 per room; gently fade oldest when cap exceeded
+	var active_count := 0
+	for sc in _floor_scorches:
+		if not bool(sc.get("fading", false)):
+			active_count += 1
+	if active_count > 36:
+		var to_fade := active_count - 36
+		for sc in _floor_scorches:
+			if to_fade <= 0:
+				break
+			if not bool(sc.get("fading", false)):
+				sc["fading"] = true
+				to_fade -= 1
+	while _floor_scorches.size() > 44:
 		_floor_scorches.remove_at(0)
 	queue_redraw()
 
@@ -202,9 +339,16 @@ func get_safe_spawn_point(min_dist: float = 110.0, player_pos: Vector2 = Vector2
 		var near_bumper := false
 		if _bumpers_root != null:
 			for b in _bumpers_root.get_children():
-				if b is Node2D and world_cand.distance_to(b.global_position) < 38.0:
+				if b is Node2D and world_cand.distance_to(b.global_position) < 40.0:
 					near_bumper = true
 					break
+		if not near_bumper:
+			for lpos in _layout_bumper_positions:
+				if world_cand.distance_to(lpos) < 42.0:
+					near_bumper = true
+					break
+		if not near_bumper and _cursed_altar_pos.x > 0.0 and world_cand.distance_to(_cursed_altar_pos) < 42.0:
+			near_bumper = true
 		if near_bumper:
 			continue
 		if dist >= min_dist:
@@ -234,6 +378,91 @@ func clear_temp_bumpers() -> void:
 		return
 	for child in _bumpers_root.get_children():
 		child.queue_free()
+
+
+func clear_floor_props() -> void:
+	_layout_bumper_positions.clear()
+	_cursed_altar_pos = Vector2(-999.0, -999.0)
+	_blood_moon_active = false
+	if _layout_bumpers_root != null:
+		for child in _layout_bumpers_root.get_children():
+			child.queue_free()
+	if _event_props_root != null:
+		for child in _event_props_root.get_children():
+			child.queue_free()
+	queue_redraw()
+
+
+func set_blood_moon_active(active: bool) -> void:
+	_blood_moon_active = active
+	queue_redraw()
+
+
+func get_layout_display_name(layout_id: String) -> String:
+	match layout_id:
+		"twin_pillars":
+			return "Twin Pillars"
+		"diamond_vault":
+			return "Diamond Vault"
+		"funnel_gates":
+			return "Ricochet Funnel"
+		"cross_bastion":
+			return "Cross Bastion"
+		"prism_triad":
+			return "Prism Triad"
+		_:
+			return "Classic Crypt"
+
+
+func apply_arena_layout(layout_id: String) -> String:
+	if _bumper_tex == null:
+		_load_tile_textures()
+	_layout_bumper_positions.clear()
+	if _layout_bumpers_root != null:
+		for child in _layout_bumpers_root.get_children():
+			child.queue_free()
+
+	var pts: Array[Vector2] = []
+	match layout_id:
+		"twin_pillars":
+			pts = [Vector2(116.0, 290.0), Vector2(244.0, 290.0)]
+		"diamond_vault":
+			pts = [Vector2(180.0, 195.0), Vector2(106.0, 325.0), Vector2(254.0, 325.0), Vector2(180.0, 425.0)]
+		"funnel_gates":
+			pts = [Vector2(94.0, 215.0), Vector2(266.0, 215.0), Vector2(122.0, 385.0), Vector2(238.0, 385.0)]
+		"cross_bastion":
+			pts = [Vector2(180.0, 310.0), Vector2(102.0, 185.0), Vector2(258.0, 185.0)]
+		"prism_triad":
+			pts = [Vector2(180.0, 220.0), Vector2(114.0, 380.0), Vector2(246.0, 380.0)]
+		_:
+			pts = []
+
+	for raw_p in pts:
+		var clamped := clamp_point_inside_arena(raw_p, 34.0)
+		_layout_bumper_positions.append(clamped)
+		var bumper := _TempBumper.new()
+		bumper.global_position = clamped
+		if _layout_bumpers_root != null:
+			_layout_bumpers_root.add_child(bumper)
+		else:
+			add_child(bumper)
+		bumper.configure(_bumper_tex, -1.0, true)
+
+	return get_layout_display_name(layout_id)
+
+
+func spawn_cursed_altar(world_pos: Vector2, entities_root: Node = null) -> Node2D:
+	if _event_props_root == null:
+		_event_props_root = Node2D.new()
+		_event_props_root.name = "EventProps"
+		add_child(_event_props_root)
+	var clamped := clamp_point_inside_arena(world_pos, 38.0)
+	_cursed_altar_pos = clamped
+	var altar := _CursedAltar.new()
+	altar.global_position = clamped
+	altar.configure(entities_root, func() -> void: _cursed_altar_pos = Vector2(-999.0, -999.0))
+	_event_props_root.add_child(altar)
+	return altar
 
 
 func _draw() -> void:
@@ -272,13 +501,58 @@ func _draw() -> void:
 		draw_line(center + Vector2(-66, 0), center + Vector2(66, 0), Color(0.35, 0.28, 0.22, 0.12), 1.0)
 		draw_line(center + Vector2(0, -66), center + Vector2(0, 66), Color(0.35, 0.28, 0.22, 0.12), 1.0)
 
-		# Gritty battle scorch & blood-ash floor scars from defeated foes
+		# Realistic pixel-snapped coagulated blood stains & construct ash scorches
 		for sc in _floor_scorches:
-			var sp: Vector2 = sc["pos"]
-			var sr: float = float(sc["r"])
-			var scol: Color = sc["col"]
-			draw_circle(sp, sr * 1.15, Color(0.04, 0.03, 0.035, 0.42))
-			draw_circle(sp, sr * 0.72, Color(scol.r * 0.45, scol.g * 0.22, scol.b * 0.20, 0.34))
+			var age: float = float(sc.get("age", 0.0))
+			var fade_a: float = clampf(float(sc.get("fade_alpha", 1.0)), 0.0, 1.0)
+			var dry_t: float = clampf(age / 6.0, 0.0, 1.0)
+			var is_blood: bool = bool(sc.get("is_blood", true))
+			var pool_list: Array = sc.get("pool", [])
+			var spray_list: Array = sc.get("spray", [])
+			var sheen_list: Array = sc.get("sheen", [])
+
+			if is_blood:
+				# Smoothly dry & darken over 6s: vivid wet arterial crimson -> clearly legible dried rust-crimson blood on stone
+				var deep_col := Color(0.42, 0.045, 0.062, 0.92).lerp(Color(0.20, 0.036, 0.044, 0.82), dry_t)
+				var core_col := Color(0.64, 0.082, 0.108, 0.94).lerp(Color(0.29, 0.050, 0.060, 0.86), dry_t)
+				var drop_col := Color(0.56, 0.072, 0.095, 0.90).lerp(Color(0.25, 0.044, 0.054, 0.78), dry_t)
+				var sheen_col := Color(0.84, 0.16, 0.20, lerpf(0.84, 0.14, dry_t) * fade_a)
+				deep_col.a *= fade_a
+				core_col.a *= fade_a
+				drop_col.a *= fade_a
+
+				for entry in pool_list:
+					var rect: Rect2 = entry["rect"]
+					var shade: int = int(entry.get("shade", 1))
+					draw_rect(rect, deep_col if shade == 0 else core_col)
+				for entry in spray_list:
+					var srect: Rect2 = entry["rect"]
+					var d_alpha := lerpf(1.0, 0.72, float(entry.get("t", 0.0)))
+					var c := drop_col
+					c.a *= d_alpha
+					draw_rect(srect, c)
+				if sheen_col.a > 0.02:
+					for hrect in sheen_list:
+						draw_rect(hrect, sheen_col)
+			else:
+				# Dark ash / soot scorch for constructs (Rune Totem / Crystal Warden)
+				var soot_deep := Color(0.055, 0.050, 0.060, 0.80).lerp(Color(0.035, 0.032, 0.040, 0.64), dry_t)
+				var soot_core := Color(0.130, 0.115, 0.110, 0.72).lerp(Color(0.075, 0.070, 0.078, 0.56), dry_t)
+				var scol: Color = sc.get("col", Color(0.45, 0.42, 0.38))
+				var dust_col := Color(scol.r * 0.45, scol.g * 0.40, scol.b * 0.36, lerpf(0.58, 0.10, dry_t) * fade_a)
+				soot_deep.a *= fade_a
+				soot_core.a *= fade_a
+
+				for entry in pool_list:
+					var rect: Rect2 = entry["rect"]
+					var shade: int = int(entry.get("shade", 1))
+					draw_rect(rect, soot_deep if shade == 0 else soot_core)
+				for entry in spray_list:
+					var srect: Rect2 = entry["rect"]
+					draw_rect(srect, soot_core)
+				if dust_col.a > 0.02:
+					for hrect in sheen_list:
+						draw_rect(hrect, dust_col)
 
 		# 4. Warm flickering torchlight pools cast from the 4 chamfered wall braziers
 		for idx in [1, 3, 5, 7]:
@@ -291,6 +565,14 @@ func _draw() -> void:
 			draw_circle(light_center, 76.0 * flicker, Color(0.96, 0.46, 0.12, 0.055 * flicker))
 			draw_circle(light_center, 42.0 * flicker, Color(1.0, 0.56, 0.16, 0.085 * flicker))
 			draw_circle(light_center, 18.0 * flicker, Color(1.0, 0.72, 0.26, 0.12 * flicker))
+
+		# 4.5 Subtle Blood Moon crimson aura when Special Floor Event is active
+		if _blood_moon_active:
+			var bm_pulse := 0.55 + 0.45 * sin(_torch_time * 4.2)
+			draw_colored_polygon(_arena_poly, Color(0.55, 0.04, 0.08, 0.09 + 0.05 * bm_pulse))
+			var closed_bm := _arena_poly.duplicate()
+			closed_bm.append(_arena_poly[0])
+			draw_polyline(closed_bm, Color(0.95, 0.14, 0.22, 0.35 + 0.25 * bm_pulse), 3.0)
 
 		# 5. Heavy iron & weathered stone beveled perimeter rim
 		var closed := _arena_poly.duplicate()
@@ -329,13 +611,16 @@ func _draw() -> void:
 class _TempBumper extends StaticBody2D:
 	var _tex: Texture2D = null
 	var _duration: float = 14.0
+	var _is_layout: bool = false
 	var _age: float = 0.0
 	var _pulse: float = 0.0
 	var _radius: float = 15.0
 
-	func configure(tex: Texture2D, duration: float) -> void:
+	func configure(tex: Texture2D, duration: float, is_layout: bool = false) -> void:
 		_tex = tex
 		_duration = duration
+		_is_layout = is_layout
+		_radius = 16.0 if is_layout else 15.0
 		collision_layer = 1
 		collision_mask = 0
 		add_to_group("walls")
@@ -376,9 +661,9 @@ class _TempBumper extends StaticBody2D:
 				modulate.a = 0.45 + 0.55 * absf(sin(_age * 14.0))
 
 	func _draw() -> void:
-		var glow_col := Color(0.28, 0.95, 1.0, 0.35 + _pulse * 0.55)
+		var glow_col := Color(0.98, 0.72, 0.22, 0.30 + _pulse * 0.58) if _is_layout else Color(0.28, 0.95, 1.0, 0.35 + _pulse * 0.55)
 		draw_circle(Vector2.ZERO, _radius + 3.0 + _pulse * 4.0, glow_col)
-		if _tex != null:
+		if _tex != null and not _is_layout:
 			var sz := _tex.get_size()
 			var tint := Color.WHITE.lerp(Color(1.4, 1.5, 1.6), _pulse)
 			draw_texture(_tex, -sz * 0.5, tint)
@@ -387,8 +672,79 @@ class _TempBumper extends StaticBody2D:
 			for i in range(8):
 				var ang := float(i) * TAU / 8.0 + PI / 8.0
 				pts.append(Vector2.from_angle(ang) * _radius)
-			draw_colored_polygon(pts, Color(0.20, 0.28, 0.42).lerp(Color(0.7, 0.98, 1.0), _pulse))
+			var base_fill := Color(0.22, 0.18, 0.20) if _is_layout else Color(0.20, 0.28, 0.42)
+			var flash_fill := Color(1.0, 0.86, 0.42) if _is_layout else Color(0.7, 0.98, 1.0)
+			var rim_col := Color(0.96, 0.74, 0.26) if _is_layout else Color(0.32, 0.96, 1.0)
+			draw_colored_polygon(pts, base_fill.lerp(flash_fill, _pulse))
 			var closed := pts.duplicate()
 			closed.append(pts[0])
-			draw_polyline(closed, Color(0.32, 0.96, 1.0), 2.0)
-			draw_circle(Vector2.ZERO, 4.5, Color(0.85, 1.0, 1.0))
+			draw_polyline(closed, rim_col, 2.2)
+			draw_circle(Vector2.ZERO, 4.5, Color(1.0, 0.92, 0.62) if _is_layout else Color(0.85, 1.0, 1.0))
+
+
+class _CursedAltar extends Node2D:
+	var _entities_root: Node = null
+	var _on_consumed: Callable
+	var _age: float = 0.0
+	var _warn_cd: float = 0.0
+	var _consumed: bool = false
+
+	func configure(entities_root: Node, on_consumed: Callable) -> void:
+		_entities_root = entities_root
+		_on_consumed = on_consumed
+		z_index = 6
+
+	func _physics_process(delta: float) -> void:
+		if _consumed:
+			return
+		_age += delta
+		if _warn_cd > 0.0:
+			_warn_cd = maxf(0.0, _warn_cd - delta)
+		queue_redraw()
+
+		var tree := get_tree()
+		if tree == null:
+			return
+		var player := tree.get_first_node_in_group("player")
+		if player == null or not is_instance_valid(player) or not (player is Node2D):
+			return
+		var p2d := player as Node2D
+		if p2d.global_position.distance_to(global_position) <= 24.0:
+			var cur_hp := int(player.get("hp")) if "hp" in player else RunManager.current_hp
+			var max_hp := int(player.get("max_hp")) if "max_hp" in player else RunManager.max_hp
+			if cur_hp <= 1:
+				if _warn_cd <= 0.0:
+					_warn_cd = 1.4
+					if VFXManager != null and VFXManager.has_method("spawn_damage_number"):
+						VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "NEED >1 HP!", Color(1.0, 0.42, 0.42), false)
+				return
+			_consumed = true
+			var new_hp := cur_hp - 1
+			if "hp" in player:
+				player.set("hp", new_hp)
+			RunManager.current_hp = new_hp
+			RunManager.max_hp = max_hp
+			RunManager.hp_changed.emit(new_hp, max_hp)
+			RunManager.add_run_shards(20)
+			if AudioManager != null and AudioManager.has_method("play_player_hurt"):
+				AudioManager.play_player_hurt()
+			if VFXManager != null:
+				VFXManager.trigger_hitstop(0.045)
+				VFXManager.add_camera_shake(0.32, Vector2.UP)
+				VFXManager.spawn_burst(global_position, Color(0.96, 0.18, 0.34), 18, 175.0, Vector2.ZERO, 360.0)
+				VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "BLOOD PACT! -1 HP", Color(1.0, 0.32, 0.42), true)
+			var drop_root := _entities_root if is_instance_valid(_entities_root) else get_tree().current_scene
+			if drop_root != null:
+				Pickup.spawn_into(drop_root, global_position, "fusion_core", 1.0)
+			if _on_consumed.is_valid():
+				_on_consumed.call()
+			queue_free()
+
+	func _draw() -> void:
+		var pulse := 0.5 + 0.5 * sin(_age * 5.0)
+		draw_circle(Vector2.ZERO, 19.0 + pulse * 3.0, Color(0.88, 0.14, 0.28, 0.16 + 0.10 * pulse))
+		draw_arc(Vector2.ZERO, 16.0 + pulse * 1.5, 0.0, TAU, 24, Color(0.98, 0.24, 0.38, 0.72), 1.8)
+		var base := PackedVector2Array([Vector2(-10, -6), Vector2(10, -6), Vector2(12, 8), Vector2(-12, 8)])
+		draw_colored_polygon(base, Color(0.20, 0.08, 0.12, 0.96))
+		draw_polyline(PackedVector2Array([Vector2(-10, -6), Vector2(10, -6), Vector2(12, 8), Vector2(-12, 8), Vector2(-10, -6)]), Color(0.88, 0.28, 0.42), 1.6)
+		draw_circle(Vector2(0, -1), 4.5 + pulse * 1.2, Color(1.0, 0.32, 0.46, 0.95))

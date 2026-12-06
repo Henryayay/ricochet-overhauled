@@ -167,21 +167,35 @@ const TILE_SPECS: Dictionary = {
 }
 
 const TRAIT_ICON_IDS: Array = [
-	# 8 Starter Traits
-	"wall_spark",
-	"shockwave_brake",
-	"cryo_wake",
-	"split_shot",
-	"phase_graze",
-	"kinetic_leech",
-	"overclock_capacitor",
-	"gravity_snare",
-	# 5 Apex Fusions
-	"prism_storm",
-	"shatter_nova",
-	"chrono_surge",
-	"singularity_pinball",
-	"seismic_resonance",
+	# 8 Active Runes
+	"crimson_fang",
+	"ember_brand",
+	"rime_shard",
+	"storm_conduit",
+	"phantom_echo",
+	"void_tether",
+	"vampiric_rune",
+	"executioner_brand",
+	# 8 Tactical Passives
+	"ricochet_mastery",
+	"deadeye_scope",
+	"parry_guard",
+	"blood_chalice",
+	"iron_spurs",
+	"glass_fang",
+	"tempo_surge",
+	"executioner_toll",
+	# 6 Tier-1 Evolutions
+	"hemo_pyre",
+	"glacial_storm",
+	"astral_lance",
+	"abyssal_maul",
+	"frost_shatter",
+	"reaper_oath",
+	# 3 Tier-2 Apex Hybrids
+	"eclipse_singularity",
+	"tempest_of_ruin",
+	"crimson_sovereign",
 ]
 
 static var _tex_cache: Dictionary = {}
@@ -298,15 +312,21 @@ static func get_tile_texture(kind: String) -> Texture2D:
 	return _make_fallback_texture(spec["size"] as Vector2i, spec["color"] as Color, spec["accent"] as Color)
 
 
-## Returns 24x24 pixel-art icon Texture2D for any of the 8 traits or 5 Apex Fusions.
+## Returns 24x24 pixel-art icon Texture2D for any Active Rune, Passive, Evolution, or Apex Hybrid.
 static func get_trait_icon(id: String) -> Texture2D:
 	var key := id.to_lower()
 	var path := ICON_ROOT + key + ".png"
 	var tex := _load_texture(path)
 	if tex != null:
 		return tex
-	var is_known := TRAIT_ICON_IDS.has(key)
-	var col := Color("#FFCB3B") if is_known else Color("#22DBFF")
+	var col := Color("#FFCB3B")
+	var td := DataRegistry.get_trait(key)
+	if td != null:
+		col = td.accent_color
+	else:
+		var fd := DataRegistry.get_fusion(key)
+		if fd != null:
+			col = fd.accent_color
 	return _make_fallback_texture(Vector2i(24, 24), col, Color("#FFFFFF"))
 
 

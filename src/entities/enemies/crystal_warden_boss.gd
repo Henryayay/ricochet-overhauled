@@ -45,8 +45,8 @@ func _configure_stats() -> void:
 	var endless_extra := float(maxi(0, wave_number - 10)) * 340.0
 	max_hp = 2100.0 + endless_extra
 	move_speed = 48.0
-	xp_value = 280.0
-	shard_value = 110
+	xp_value = 220.0
+	shard_value = 55
 	contact_damage = 1
 	knockback_resistance = 0.90
 	rear_crit_multiplier = 2.0
@@ -153,7 +153,7 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 			_spiral_angle += (1.75 if _phase == 1 else 2.25) * delta
 			_spiral_shot_accum -= delta
 			if _spiral_shot_accum <= 0.0:
-				_spiral_shot_accum = 0.24 if _phase == 1 else 0.21
+				_spiral_shot_accum = (0.24 if _phase == 1 else 0.21) * get_depth_cadence_multiplier()
 				var arms := 2 if _phase == 1 else 3
 				var bullet_spd := 112.0 if _phase == 1 else 120.0
 				for i in range(arms):
@@ -164,7 +164,7 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 			_state_timer -= delta
 			if _state_timer <= 0.0:
 				_state = WardenState.HOVER
-				_state_timer = 1.15 if _phase == 1 else 0.85
+				_state_timer = (1.15 if _phase == 1 else 0.85) * get_depth_cadence_multiplier()
 
 		WardenState.CENTER_LASER_MOVE:
 			var to_center := CENTER_LASER_ANCHOR - global_position

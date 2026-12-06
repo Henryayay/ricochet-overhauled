@@ -19,8 +19,8 @@ func _configure_stats() -> void:
 	collision_radius = 14.0
 	max_hp = 140.0 + float(wave_number) * 35.0
 	move_speed = 24.0
-	xp_value = 24.0
-	shard_value = 6
+	xp_value = 20.0
+	shard_value = 3
 	contact_damage = 0 # Safe bouncy charge-granting mobile bumper!
 	knockback_resistance = 0.85
 	death_burst_color = Color(0.32, 0.94, 0.88)
@@ -63,7 +63,7 @@ func _tick_ai(delta: float, _player: Node2D) -> void:
 		_fire_bullet_cross()
 		_is_charging = false
 		_diagonal_cross = not _diagonal_cross
-		_pulse_timer = PULSE_INTERVAL
+		_pulse_timer = PULSE_INTERVAL * get_depth_cadence_multiplier()
 
 
 func _fire_bullet_cross() -> void:

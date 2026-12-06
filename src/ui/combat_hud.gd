@@ -41,6 +41,11 @@ var _hint_panel: PanelContainer
 var _hint_timer: float = 0.0
 var _hint_active: bool = false
 
+var _floor_toast_panel: PanelContainer
+var _floor_toast_title: Label
+var _floor_toast_event: Label
+var _floor_toast_tween: Tween = null
+
 var _pause_modal: ColorRect
 
 var _current_hp: int = 5
@@ -64,6 +69,9 @@ class HeartsBarWidget extends Control:
 		if hurt:
 			flash_timer = 0.22
 			shake_timer = 0.24
+		else:
+			flash_timer = 0.0
+			shake_timer = 0.0
 		queue_redraw()
 
 	func _process(delta: float) -> void:
@@ -329,37 +337,68 @@ func _build_ui() -> void:
 	notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_track.add_child(notch)
 
-	# 4. Bottom unobtrusive Trait & Apex Fusion icon badges
+	# 4. Bottom unobtrusive Dual-Track Rune/Passive & Evolution/Apex icon badges
 	_traits_row = HBoxContainer.new()
-	_traits_row.position = Vector2(10, 608)
-	_traits_row.size = Vector2(160, 26)
-	_traits_row.add_theme_constant_override("separation", 4)
+	_traits_row.position = Vector2(8, 609)
+	_traits_row.size = Vector2(226, 24)
+	_traits_row.add_theme_constant_override("separation", 3)
 	_traits_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_traits_row)
 
 	_fusions_row = HBoxContainer.new()
-	_fusions_row.position = Vector2(180, 608)
-	_fusions_row.size = Vector2(170, 26)
+	_fusions_row.position = Vector2(238, 609)
+	_fusions_row.size = Vector2(114, 24)
 	_fusions_row.alignment = BoxContainer.ALIGNMENT_END
-	_fusions_row.add_theme_constant_override("separation", 4)
+	_fusions_row.add_theme_constant_override("separation", 3)
 	_fusions_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_fusions_row)
 
 	# 5. Wave 1 quick control hint (stone 9-slice, fades out cleanly)
 	_hint_panel = PanelContainer.new()
-	_hint_panel.position = Vector2(10, 558)
-	_hint_panel.size = Vector2(340, 34)
+	_hint_panel.position = Vector2(8, 556)
+	_hint_panel.size = Vector2(344, 38)
 	_hint_panel.visible = false
 	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.apply_panel_style(_hint_panel, "stone", 10, 7)
+	UITheme.apply_panel_style(_hint_panel, "stone", 8, 6)
 	_root.add_child(_hint_panel)
 
 	var hint_lbl := Label.new()
-	hint_lbl.text = "Drag: 360° Aim & Dash  |  Tap / RMB / Space: Fire"
+	hint_lbl.text = "Drag: 360° Dash  |  Tap Mid-Dash / Space: Brake & Fire"
 	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	UITheme.apply_body_label(hint_lbl, 11, Color(0.95, 0.88, 0.76))
 	hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_panel.add_child(hint_lbl)
+
+	# 5.5 Sleek Floor Modifier Toast Banner (auto-hidden when Boss HP bar is active)
+	_floor_toast_panel = PanelContainer.new()
+	_floor_toast_panel.position = Vector2(28, 46)
+	_floor_toast_panel.size = Vector2(304, 34)
+	_floor_toast_panel.visible = false
+	_floor_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.apply_panel_style(_floor_toast_panel, "stone", 8, 5)
+	_root.add_child(_floor_toast_panel)
+
+	var toast_vbox := VBoxContainer.new()
+	toast_vbox.add_theme_constant_override("separation", 1)
+	toast_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_floor_toast_panel.add_child(toast_vbox)
+
+	_floor_toast_title = Label.new()
+	_floor_toast_title.text = "CLASSIC CRYPT • CRYPT SKIRMISH"
+	_floor_toast_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_pixel_label(_floor_toast_title, 8, Color(0.95, 0.90, 0.80), true)
+	_floor_toast_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_vbox.add_child(_floor_toast_title)
+
+	_floor_toast_event = Label.new()
+	_floor_toast_event.text = ""
+	_floor_toast_event.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_floor_toast_event.visible = false
+	UITheme.apply_pixel_label(_floor_toast_event, 8, Color(1.0, 0.36, 0.42), true)
+	_floor_toast_event.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_vbox.add_child(_floor_toast_event)
 
 	# 6. Stone 9-Slice Pause Modal
 	_pause_modal = ColorRect.new()
@@ -431,6 +470,8 @@ func _connect_signals() -> void:
 		RunManager.traits_changed.connect(_on_traits_changed)
 	if not RunManager.boss_hp_changed.is_connected(_on_boss_hp_changed):
 		RunManager.boss_hp_changed.connect(_on_boss_hp_changed)
+	if RunManager.has_signal("floor_modifiers_changed") and not RunManager.floor_modifiers_changed.is_connected(_on_floor_modifiers_changed):
+		RunManager.floor_modifiers_changed.connect(_on_floor_modifiers_changed)
 
 
 func _process(delta: float) -> void:
@@ -473,6 +514,8 @@ func refresh_all() -> void:
 	_on_traits_changed()
 	_boss_container.visible = false
 	_boss_visible_target = false
+	if _floor_toast_panel != null:
+		_floor_toast_panel.visible = false
 	_xp_fill.size.x = VIEWPORT_W * clampf(RunManager.current_xp / maxf(RunManager.xp_needed, 1.0), 0.0, 1.0)
 	_shards_label.text = str(RunManager.run_shards)
 	_level_label.text = "LV.%d" % RunManager.level
@@ -494,7 +537,7 @@ func _on_xp_changed(current_xp: float, xp_needed: float, level: int) -> void:
 
 
 func _on_hp_changed(current_hp: int, max_hp: int) -> void:
-	var hurt := current_hp < _current_hp
+	var hurt := current_hp < _current_hp and not (max_hp < _max_hp and current_hp == max_hp)
 	_current_hp = current_hp
 	_max_hp = max_hp
 	_hearts_widget.god_mode = RunManager.god_mode
@@ -537,6 +580,8 @@ func _on_boss_hp_changed(boss_name: String, current_hp: float, max_hp: float, ac
 
 	if not _boss_visible_target:
 		_boss_visible_target = true
+		if _floor_toast_panel != null:
+			_floor_toast_panel.visible = false
 		_boss_container.visible = true
 		_boss_container.modulate.a = 0.0
 		var tw := create_tween()
@@ -550,6 +595,34 @@ func _on_boss_hp_changed(boss_name: String, current_hp: float, max_hp: float, ac
 	_boss_hp_text.text = "%d/%d" % [int(ceilf(clamped_hp)), int(ceilf(max_hp))]
 
 
+func _on_floor_modifiers_changed(_wave: int, layout_name: String, theme_name: String, event_id: String, event_title: String) -> void:
+	if _floor_toast_panel == null or _boss_visible_target:
+		return
+	_floor_toast_title.text = "%s • %s" % [layout_name.to_upper(), theme_name.to_upper()]
+	if event_id != "" and event_title != "":
+		_floor_toast_event.visible = true
+		_floor_toast_event.text = "★ %s" % event_title.to_upper()
+		var ev_col := Color(1.0, 0.84, 0.26) if event_id == "gilded_swarm" else Color(1.0, 0.34, 0.42)
+		UITheme.apply_pixel_label(_floor_toast_event, 8, ev_col, true)
+		_floor_toast_panel.size = Vector2(304, 38)
+	else:
+		_floor_toast_event.visible = false
+		_floor_toast_panel.size = Vector2(304, 24)
+
+	if _floor_toast_tween != null and _floor_toast_tween.is_valid():
+		_floor_toast_tween.kill()
+	_floor_toast_panel.visible = true
+	_floor_toast_panel.modulate.a = 0.0
+	_floor_toast_tween = create_tween()
+	_floor_toast_tween.tween_property(_floor_toast_panel, "modulate:a", 1.0, 0.18)
+	_floor_toast_tween.tween_interval(2.0)
+	_floor_toast_tween.tween_property(_floor_toast_panel, "modulate:a", 0.0, 0.35)
+	_floor_toast_tween.tween_callback(func() -> void:
+		if _floor_toast_panel != null:
+			_floor_toast_panel.visible = false
+	)
+
+
 func _on_traits_changed() -> void:
 	if _traits_row == null or _fusions_row == null:
 		return
@@ -558,28 +631,46 @@ func _on_traits_changed() -> void:
 	for c in _fusions_row.get_children():
 		c.queue_free()
 
-	# Equipped starter traits (up to 4 slots)
-	for tid in RunManager.equipped_traits.keys():
-		var lv: int = int(RunManager.equipped_traits[tid])
-		_traits_row.add_child(_make_badge(str(tid), lv, false))
+	# Equipped Active Runes (cyan border) & Tactical Passives (violet border) — up to 9 fit cleanly in 226px
+	for rid in RunManager.equipped_runes.keys():
+		var lv: int = int(RunManager.equipped_runes[rid])
+		_traits_row.add_child(_make_badge(str(rid), lv, "rune"))
 
-	# Active Apex Fusions
-	for fid in RunManager.active_fusions:
-		_fusions_row.add_child(_make_badge(str(fid), 0, true))
+	for pid in RunManager.equipped_passives.keys():
+		var lv: int = int(RunManager.equipped_passives[pid])
+		_traits_row.add_child(_make_badge(str(pid), lv, "passive"))
+
+	# Active Tier-1 Evolutions (gold border) & Tier-2 Apex Hybrids (crimson-gold border)
+	for eid in RunManager.evolved_runes:
+		_fusions_row.add_child(_make_badge(str(eid), 0, "evolution"))
+
+	for aid in RunManager.apex_hybrids:
+		_fusions_row.add_child(_make_badge(str(aid), 0, "apex"))
 
 
-func _make_badge(icon_id: String, level: int, is_fusion: bool) -> Control:
+func _make_badge(icon_id: String, level: int, badge_kind: String) -> Control:
 	var panel := Panel.new()
-	panel.custom_minimum_size = Vector2(24, 24)
+	panel.custom_minimum_size = Vector2(22, 22)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.18, 0.12, 0.06, 0.94) if is_fusion else Color(0.09, 0.08, 0.11, 0.92)
 	sb.border_width_left = 1
 	sb.border_width_right = 1
 	sb.border_width_top = 1
 	sb.border_width_bottom = 2
-	sb.border_color = Color(0.96, 0.78, 0.28, 1.0) if is_fusion else Color(0.42, 0.46, 0.56, 0.96)
+	match badge_kind:
+		"apex":
+			sb.bg_color = Color(0.24, 0.08, 0.14, 0.96)
+			sb.border_color = Color(1.0, 0.36, 0.56, 1.0)
+		"evolution":
+			sb.bg_color = Color(0.18, 0.12, 0.06, 0.95)
+			sb.border_color = Color(1.0, 0.82, 0.24, 1.0)
+		"passive":
+			sb.bg_color = Color(0.11, 0.08, 0.16, 0.94)
+			sb.border_color = Color(0.72, 0.50, 0.98, 0.98)
+		_:
+			sb.bg_color = Color(0.08, 0.10, 0.13, 0.94)
+			sb.border_color = Color(0.32, 0.88, 1.0, 0.98)
 	panel.add_theme_stylebox_override("panel", sb)
 
 	var tex := _load_icon_safe(icon_id)
@@ -587,7 +678,7 @@ func _make_badge(icon_id: String, level: int, is_fusion: bool) -> Control:
 		var tr := TextureRect.new()
 		tr.texture = tex
 		tr.position = Vector2(2, 2)
-		tr.size = Vector2(20, 20)
+		tr.size = Vector2(18, 18)
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -603,21 +694,35 @@ func _make_badge(icon_id: String, level: int, is_fusion: bool) -> Control:
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.add_child(lbl)
 
-	if not is_fusion and level > 0:
+	if (badge_kind == "rune" or badge_kind == "passive") and level > 0:
+		var pip_col := Color(0.45, 0.94, 1.0) if badge_kind == "rune" else Color(0.82, 0.64, 1.0)
 		for i in range(clampi(level, 1, 3)):
 			var pip := ColorRect.new()
-			pip.position = Vector2(4 + i * 6, 19)
+			pip.position = Vector2(3 + i * 6, 17)
 			pip.size = Vector2(4, 3)
-			pip.color = Color(0.45, 0.94, 1.0)
+			pip.color = pip_col
 			pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			panel.add_child(pip)
-	elif is_fusion:
+	elif badge_kind == "evolution":
 		var star := ColorRect.new()
-		star.position = Vector2(18, 2)
+		star.position = Vector2(16, 2)
 		star.size = Vector2(4, 4)
 		star.color = Color(1.0, 0.90, 0.34)
 		star.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.add_child(star)
+	elif badge_kind == "apex":
+		var star_a := ColorRect.new()
+		star_a.position = Vector2(16, 2)
+		star_a.size = Vector2(4, 4)
+		star_a.color = Color(1.0, 0.86, 0.30)
+		star_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.add_child(star_a)
+		var star_b := ColorRect.new()
+		star_b.position = Vector2(2, 2)
+		star_b.size = Vector2(4, 4)
+		star_b.color = Color(1.0, 0.36, 0.56)
+		star_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.add_child(star_b)
 
 	return panel
 

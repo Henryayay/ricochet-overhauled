@@ -7,6 +7,8 @@ var direction: Vector2 = Vector2.UP
 var damage: float = 24.0
 var speed: float = 540.0
 var pierce_remaining: int = 0
+var wall_bounces_left: int = 0
+var bounces_used: int = 0
 var homing_target: Node = null
 var color: Color = Color(0.35, 0.92, 1.0)
 
@@ -59,13 +61,16 @@ func setup(
 	p_homing_target: Node = null,
 	spd: float = 540.0,
 	pierce: int = 0,
-	tint: Color = Color(0.35, 0.92, 1.0)
+	tint: Color = Color(0.35, 0.92, 1.0),
+	p_wall_bounces: int = 0
 ) -> void:
 	direction = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.UP
 	damage = dmg
 	homing_target = p_homing_target
 	speed = spd
 	pierce_remaining = maxi(pierce_remaining, pierce)
+	wall_bounces_left = maxi(0, p_wall_bounces)
+	bounces_used = 0
 	color = tint
 	_ensure_initialized()
 	rotation = direction.angle()
@@ -96,11 +101,28 @@ func _physics_process(delta: float) -> void:
 		query.collide_with_bodies = true
 		var hit := space.intersect_ray(query)
 		if not hit.is_empty():
-			VFXManager.spawn_burst(hit["position"], color, 5, 95.0, hit["normal"], 110.0)
-			queue_free()
+			if wall_bounces_left > 0:
+				_bounce_off_wall(hit["position"], (hit["normal"] as Vector2).normalized(), hit.get("collider"))
+			else:
+				VFXManager.spawn_burst(hit["position"], color, 5, 95.0, hit["normal"], 110.0)
+				queue_free()
 			return
 
 	global_position = next_pos
+	queue_redraw()
+
+
+func _bounce_off_wall(hit_pos: Vector2, normal: Vector2, collider: Variant) -> void:
+	wall_bounces_left -= 1
+	bounces_used += 1
+	var n := normal.normalized() if normal.length_squared() > 0.001 else -direction
+	direction = direction.bounce(n).normalized()
+	rotation = direction.angle()
+	global_position = hit_pos + n * 2.5
+	_lifetime += 0.35
+	if is_instance_valid(collider) and collider.has_method("pulse_impact"):
+		collider.call("pulse_impact")
+	VFXManager.spawn_burst(hit_pos, color, 6, 115.0, n, 110.0)
 	queue_redraw()
 
 
@@ -123,8 +145,11 @@ func _on_body_entered(body: Node2D) -> void:
 	if not is_instance_valid(body):
 		return
 	if body.is_in_group("walls"):
-		VFXManager.spawn_burst(global_position, color, 4, 85.0, -direction, 110.0)
-		queue_free()
+		if wall_bounces_left > 0:
+			_bounce_off_wall(global_position, -direction, body)
+		else:
+			VFXManager.spawn_burst(global_position, color, 4, 85.0, -direction, 110.0)
+			queue_free()
 		return
 	if body.is_in_group("enemies"):
 		var eid := body.get_instance_id()
@@ -133,7 +158,7 @@ func _on_body_entered(body: Node2D) -> void:
 		_hit_enemy_ids[eid] = true
 		var result := {}
 		if body.has_method("take_hit"):
-			result = body.take_hit(damage, direction, "spark", false, 55.0, 1)
+			result = body.take_hit(damage, direction, "spark", false, 55.0, 1, bounces_used >= 1)
 		VFXManager.spawn_burst(global_position, color, 5, 105.0, direction, 90.0)
 		if bool(result.get("blocked", false)):
 			queue_free()

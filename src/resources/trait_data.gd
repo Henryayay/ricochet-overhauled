@@ -7,7 +7,17 @@ extends Resource
 @export var level_descriptions: Array[String] = []
 @export var accent_color: Color = Color(0.4, 0.85, 1.0)
 @export var category: String = "ricochet"
+@export var kind: String = "rune" # "rune" or "passive"
+@export var is_rare: bool = false
 @export var max_level: int = 3
+
+
+func is_rune() -> bool:
+	return kind == "rune"
+
+
+func is_passive() -> bool:
+	return kind == "passive"
 
 
 func get_description_for_level(level: int) -> String:

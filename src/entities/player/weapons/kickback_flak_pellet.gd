@@ -10,6 +10,8 @@ var speed: float = 610.0
 var knockback: float = 110.0
 var can_crack_shield: bool = false
 var explosive_slag: bool = false
+var wall_bounces_left: int = 1
+var bounces_used: int = 0
 
 var _lifetime: float = 0.44
 var _age: float = 0.0
@@ -24,7 +26,8 @@ func setup(
 	tier: int,
 	kb: float = 115.0,
 	crack_shield: bool = false,
-	slag_explode: bool = false
+	slag_explode: bool = false,
+	p_wall_bounces: int = 1
 ) -> void:
 	global_position = origin
 	direction = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.UP
@@ -33,6 +36,8 @@ func setup(
 	knockback = kb
 	can_crack_shield = crack_shield
 	explosive_slag = slag_explode
+	wall_bounces_left = maxi(0, p_wall_bounces)
+	bounces_used = 0
 	speed = randf_range(560.0, 660.0) * (1.08 if tier >= 3 else 1.0)
 	_lifetime = 0.56 if tier >= 3 else (0.48 if tier == 2 else 0.42)
 	rotation = direction.angle()
@@ -44,7 +49,7 @@ func setup(
 
 	var shape_node := CollisionShape2D.new()
 	var circle := CircleShape2D.new()
-	circle.radius = 6.5 if tier >= 3 else 5.0
+	circle.radius = 4.5 if tier >= 3 else 3.5
 	shape_node.shape = circle
 	add_child(shape_node)
 
@@ -80,10 +85,28 @@ func _physics_process(delta: float) -> void:
 		query.collide_with_bodies = true
 		var hit := space.intersect_ray(query)
 		if not hit.is_empty():
-			_detonate_at(hit["position"], hit["normal"], null)
+			if wall_bounces_left > 0:
+				_bounce_off_wall(hit["position"], (hit["normal"] as Vector2).normalized(), hit.get("collider"))
+			else:
+				_detonate_at(hit["position"], hit["normal"], null)
 			return
 
 	global_position = next_pos
+	queue_redraw()
+
+
+func _bounce_off_wall(hit_pos: Vector2, normal: Vector2, wall_collider: Variant) -> void:
+	wall_bounces_left -= 1
+	bounces_used += 1
+	var n := normal.normalized() if normal.length_squared() > 0.001 else -direction
+	direction = direction.bounce(n).normalized()
+	rotation = direction.angle()
+	global_position = hit_pos + n * 2.5
+	_lifetime += 0.16
+	speed = maxf(speed * 0.94, 420.0)
+	if is_instance_valid(wall_collider) and wall_collider.has_method("pulse_impact"):
+		wall_collider.call("pulse_impact")
+	VFXManager.spawn_burst(hit_pos, Color(1.0, 0.84, 0.28), 5, 125.0, n, 110.0)
 	queue_redraw()
 
 
@@ -91,17 +114,26 @@ func _on_body_entered(body: Node2D) -> void:
 	if _consumed or not is_instance_valid(body):
 		return
 	if body.is_in_group("walls"):
-		_detonate_at(global_position, -direction, null)
+		if wall_bounces_left > 0:
+			_bounce_off_wall(global_position, -direction, body)
+		else:
+			_detonate_at(global_position, -direction, null)
 		return
 	if body.is_in_group("enemies"):
 		_consumed = true
+		var is_bank := bounces_used >= 1
+		var result := {}
 		if body.has_method("take_hit"):
-			body.take_hit(damage, direction, "weapon", can_crack_shield, knockback, charge_tier)
-		_apply_gravity_snare_pull(body.global_position)
-		if explosive_slag:
-			_apply_slag_explosion(body.global_position, body)
-		else:
-			VFXManager.spawn_burst(global_position, Color(1.0, 0.58, 0.22), 5, 115.0, -direction, 120.0)
+			result = body.take_hit(damage, direction, "weapon", can_crack_shield, knockback, charge_tier, is_bank)
+		if not bool(result.get("blocked", false)):
+			var tree := get_tree()
+			if tree != null:
+				tree.call_group("trait_engine", "on_weapon_hit_enemy", body, direction, charge_tier, result)
+		if is_instance_valid(body):
+			if explosive_slag:
+				_apply_slag_explosion(body.global_position, body)
+			else:
+				VFXManager.spawn_burst(global_position, Color(1.0, 0.82, 0.28) if is_bank else Color(1.0, 0.58, 0.22), 5, 115.0, -direction, 120.0)
 		queue_free()
 
 
@@ -117,9 +149,10 @@ func _detonate_at(pos: Vector2, normal: Vector2, direct_enemy: Node2D) -> void:
 
 
 func _apply_slag_explosion(center: Vector2, direct_enemy: Node2D) -> void:
-	VFXManager.spawn_burst(center, Color(1.0, 0.45, 0.14), 8, 135.0)
-	var splash_radius := 46.0
-	var splash_dmg := damage * 0.38
+	VFXManager.spawn_burst(center, Color(1.0, 0.45, 0.14), 6, 115.0)
+	var splash_radius := 20.0
+	var splash_dmg := damage * 0.28
+	var is_bank := bounces_used >= 1
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(enemy) or not (enemy is Node2D):
 			continue
@@ -128,7 +161,11 @@ func _apply_slag_explosion(center: Vector2, direct_enemy: Node2D) -> void:
 			if enemy_2d != direct_enemy and enemy_2d.has_method("take_hit"):
 				var delta_v: Vector2 = enemy_2d.global_position - center
 				var push_dir: Vector2 = delta_v.normalized() if delta_v.length_squared() > 0.001 else direction
-				enemy_2d.take_hit(splash_dmg, push_dir, "explosion", can_crack_shield, knockback * 0.5, charge_tier)
+				var splash_res: Dictionary = enemy_2d.take_hit(splash_dmg, push_dir, "explosion", can_crack_shield, knockback * 0.5, charge_tier, is_bank)
+				if not bool(splash_res.get("blocked", false)):
+					var tree := get_tree()
+					if tree != null:
+						tree.call_group("trait_engine", "on_weapon_hit_enemy", enemy_2d, push_dir, charge_tier, splash_res)
 			_ignite_enemy(enemy_2d, damage * 0.18)
 
 
@@ -145,28 +182,17 @@ func _ignite_enemy(enemy: Node2D, tick_dmg: float) -> void:
 	enemy.add_child(burn)
 
 
-func _apply_gravity_snare_pull(center: Vector2) -> void:
-	var lv := RunManager.get_trait_level("gravity_snare")
-	if lv <= 0:
-		return
-	var radius := 70.0 + float(lv) * 20.0
-	var strength := 32.0 + float(lv) * 16.0
-	for enemy in get_tree().get_nodes_in_group("enemies"):
-		if is_instance_valid(enemy) and enemy is Node2D and enemy.has_method("apply_pull"):
-			if enemy.global_position.distance_to(center) <= radius:
-				enemy.apply_pull(center, strength)
-
-
 func _draw() -> void:
 	var alpha := clampf(1.0 - (_age / _lifetime) * 0.55, 0.35, 1.0)
+	var bank_tint := Color(1.15, 0.98, 0.62, alpha) if bounces_used > 0 else Color(1, 1, 1, alpha)
 	if _tex != null:
 		var sz := _tex.get_size()
 		var sc := 1.25 if explosive_slag else 1.0
-		draw_texture_rect(_tex, Rect2(-sz * 0.5 * sc, sz * sc), false, Color(1, 1, 1, alpha))
+		draw_texture_rect(_tex, Rect2(-sz * 0.5 * sc, sz * sc), false, bank_tint)
 	else:
 		var r := 5.0 if explosive_slag else 3.8
 		draw_circle(Vector2.ZERO, r + 1.5, Color(1.0, 0.36, 0.12, alpha * 0.5))
-		draw_circle(Vector2.ZERO, r, Color(1.0, 0.72, 0.24, alpha))
+		draw_circle(Vector2.ZERO, r, Color(1.0, 0.88, 0.34, alpha) if bounces_used > 0 else Color(1.0, 0.72, 0.24, alpha))
 		draw_circle(Vector2(1.0, 0.0), r * 0.45, Color(1.0, 0.98, 0.85, alpha))
 
 

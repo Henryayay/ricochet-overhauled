@@ -26,10 +26,10 @@ const CRUISE_DURATION := 0.48
 const IFRAME_DURATION := 1.0
 const BRAMBLE_RECOIL_WINDOW := 0.55
 const GRAZE_RADIUS := 36.0
-const STATIONARY_SHOT_COOLDOWN := 0.28
+const VAEL_MAX_SHOTS_PER_DRAG := 1
 const TORIN_MAX_SHOTS_PER_DRAG := 2
-const TORIN_SHOT_COOLDOWN := 0.14
-const TORIN_EMPTY_MSG_COOLDOWN := 0.40
+const LAUNCH_SHOT_COOLDOWN := 0.14
+const HINT_MSG_COOLDOWN := 0.55
 
 var hero_id: String = "kip"
 var hero_data: CharacterData = null
@@ -38,7 +38,12 @@ var max_launch_speed: float = 535.0
 var hp: int = 5
 var max_hp: int = 5
 var charge_tier: int = 0
-var torin_shots_left: int = TORIN_MAX_SHOTS_PER_DRAG
+var launch_shots_left: int = 0:
+	set(value):
+		launch_shots_left = maxi(0, value)
+		torin_shots_left = launch_shots_left
+var torin_shots_left: int = 0
+var has_blood_shield: bool = false
 var last_aim_dir: Vector2 = Vector2.UP
 var last_wall_hits: Array[Vector2] = []
 var invuln_timer: float = 0.0
@@ -54,9 +59,11 @@ var preview_points: PackedVector2Array = PackedVector2Array()
 var preview_enemy_hit_pos: Vector2 = Vector2.INF
 var drag_power_ratio: float = 0.0
 var drag_aim_dir: Vector2 = Vector2.UP
-var _stationary_shot_cd: float = 0.0
-var _torin_shot_cd: float = 0.0
-var _torin_empty_msg_cd: float = 0.0
+var _shot_cd: float = 0.0
+var _hint_msg_cd: float = 0.0
+var _war_hall_reloaded_this_launch: bool = false
+var _phase_shimmer_cd: float = 0.0
+var _echo_timers: Array[Dictionary] = []
 var _outline_pulse_time: float = 0.0
 
 var _pointer_down: bool = false
@@ -117,12 +124,24 @@ func _ready() -> void:
 
 	if not RunManager.run_started.is_connected(_on_run_started):
 		RunManager.run_started.connect(_on_run_started)
+	if RunManager.has_signal("traits_changed") and not RunManager.traits_changed.is_connected(_on_traits_changed):
+		RunManager.traits_changed.connect(_on_traits_changed)
 
 	setup_hero(MetaManager.selected_hero_id)
 
 
 func _on_run_started(new_hero_id: String) -> void:
 	reset_for_run(new_hero_id, global_position)
+
+
+func _on_traits_changed() -> void:
+	if not RunManager.is_run_active:
+		return
+	if RunManager.max_hp > 0 and RunManager.max_hp != max_hp:
+		max_hp = RunManager.max_hp
+		hp = mini(hp, max_hp)
+		RunManager.current_hp = hp
+		RunManager.hp_changed.emit(hp, max_hp)
 
 
 func setup_hero(new_hero_id: String) -> void:
@@ -143,9 +162,10 @@ func setup_hero(new_hero_id: String) -> void:
 	RunManager.hp_changed.emit(hp, max_hp)
 	focus_max = hero_data.focus_duration + MetaManager.get_focus_bonus()
 	focus_energy = minf(focus_energy, focus_max)
-	torin_shots_left = TORIN_MAX_SHOTS_PER_DRAG
-	_torin_shot_cd = 0.0
-	_torin_empty_msg_cd = 0.0
+	launch_shots_left = 0
+	_shot_cd = 0.0
+	_hint_msg_cd = 0.0
+	_war_hall_reloaded_this_launch = false
 	_last_trail_tier = -1
 
 	_has_sprite_frames = false
@@ -175,10 +195,15 @@ func reset_for_run(new_hero_id: String, spawn_pos: Vector2 = Vector2(180.0, 500.
 	_cancel_pointer_and_focus()
 	_cruise_timer = 0.0
 	_recoil_window_timer = 0.0
-	_stationary_shot_cd = 0.0
-	torin_shots_left = TORIN_MAX_SHOTS_PER_DRAG
-	_torin_shot_cd = 0.0
-	_torin_empty_msg_cd = 0.0
+	launch_shots_left = 0
+	_shot_cd = 0.0
+	_hint_msg_cd = 0.0
+	_war_hall_reloaded_this_launch = false
+	_phase_shimmer_cd = 0.0
+	_echo_timers.clear()
+	has_blood_shield = false
+	if MetaManager != null and MetaManager.has_method("has_blood_shield_perk"):
+		has_blood_shield = bool(MetaManager.call("has_blood_shield_perk"))
 	_hit_flash_timer = 0.0
 	_outline_pulse_time = 0.0
 	invuln_timer = 0.0
@@ -190,6 +215,7 @@ func reset_for_run(new_hero_id: String, spawn_pos: Vector2 = Vector2(180.0, 500.
 	_clear_temp_exceptions()
 	_grazed_cooldowns.clear()
 	_trail_points.clear()
+	collision_layer = 4
 	if _trail != null:
 		_trail.clear_points()
 	RunManager.current_hp = hp
@@ -210,24 +236,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not controls_enabled or not RunManager.is_run_active or get_tree().paused or hp <= 0:
 		return
 
-	# PC Right-Click / Spacebar quick Brake & Fire
+	# PC Right-Click / Spacebar quick Brake & Fire (strictly launch-gated!)
 	if event.is_action_pressed("brake_fire"):
-		if velocity.length() > BRAKE_MIN_SPEED:
-			if hero_id == "bramble" and (_torin_shot_cd > 0.0 or torin_shots_left <= 0):
-				_try_consume_torin_shot()
-				get_viewport().set_input_as_handled()
-				return
+		if velocity.length() > BRAKE_MIN_SPEED and launch_shots_left > 0 and _shot_cd <= 0.0:
 			_cancel_pointer_and_focus()
-			_perform_brake_and_fire()
-			get_viewport().set_input_as_handled()
-		elif _stationary_shot_cd <= 0.0:
-			if hero_id == "bramble" and (_torin_shot_cd > 0.0 or torin_shots_left <= 0):
-				_try_consume_torin_shot()
-				get_viewport().set_input_as_handled()
-				return
-			_cancel_pointer_and_focus()
-			_perform_stationary_shot(last_aim_dir)
-			get_viewport().set_input_as_handled()
+		_try_brake_and_fire()
+		get_viewport().set_input_as_handled()
 		return
 
 	# Mobile Touch Input
@@ -325,12 +339,7 @@ func _on_pointer_up(world_pos: Vector2) -> void:
 	if was_dragging:
 		_perform_launch(aim_dir, power)
 	elif hold_t <= TAP_MAX_REAL_TIME:
-		if velocity.length() > BRAKE_MIN_SPEED:
-			_perform_brake_and_fire()
-		elif _stationary_shot_cd <= 0.0:
-			var tap_dir := world_pos - global_position
-			var shot_dir := tap_dir.normalized() if tap_dir.length_squared() > 16.0 else last_aim_dir
-			_perform_stationary_shot(shot_dir)
+		_try_brake_and_fire()
 	# Else: held Focus Ring without dragging -> cleanly resumes flight WITHOUT burning charge_tier!
 
 
@@ -355,40 +364,42 @@ func _cancel_pointer_and_focus() -> void:
 		AudioManager.set_focus_muffle(false)
 
 
-func _try_consume_torin_shot() -> bool:
-	if hero_id != "bramble":
-		return true
-	if _torin_shot_cd > 0.0:
-		return false
-	if torin_shots_left <= 0:
-		AudioManager.play_ui_click()
-		if _torin_empty_msg_cd <= 0.0:
-			_torin_empty_msg_cd = TORIN_EMPTY_MSG_COOLDOWN
-			VFXManager.spawn_damage_number(
-				global_position + Vector2(0.0, -18.0),
-				"RELOAD: DRAG!",
-				Color(1.0, 0.72, 0.34),
-				false
-			)
-		return false
-	torin_shots_left -= 1
-	_torin_shot_cd = TORIN_SHOT_COOLDOWN
-	return true
+func get_max_launch_shots() -> int:
+	return TORIN_MAX_SHOTS_PER_DRAG if hero_id == "bramble" else VAEL_MAX_SHOTS_PER_DRAG
 
 
-func _perform_stationary_shot(aim_dir: Vector2) -> void:
-	if not _try_consume_torin_shot():
+func _get_war_hall_mastery_tier() -> int:
+	if MetaManager != null and MetaManager.has_method("get_war_hall_mastery_tier"):
+		return int(MetaManager.call("get_war_hall_mastery_tier"))
+	return 0
+
+
+func _show_action_hint(msg: String, col: Color) -> void:
+	if _hint_msg_cd > 0.0:
 		return
-	var dir := aim_dir.normalized() if aim_dir.length_squared() > 0.001 else last_aim_dir
-	last_aim_dir = dir
-	_stationary_shot_cd = STATIONARY_SHOT_COOLDOWN
-	var fired_tier := charge_tier
-	charge_tier = 0
-	_set_pose_override("brake_fire", 0.14)
-	if _sprite != null:
-		_sprite.scale = Vector2(0.82, 1.20)
-	fire_signature_weapon(global_position, dir, fired_tier, 0.85, true)
-	brake_fired.emit(global_position, dir, fired_tier, hero_id)
+	_hint_msg_cd = HINT_MSG_COOLDOWN
+	AudioManager.play_ui_click()
+	VFXManager.spawn_damage_number(
+		global_position + Vector2(0.0, -20.0),
+		msg,
+		col,
+		false
+	)
+
+
+func _try_brake_and_fire() -> bool:
+	if velocity.length() <= BRAKE_MIN_SPEED:
+		_show_action_hint("DRAG TO LAUNCH", Color(0.86, 0.90, 0.96))
+		return false
+	if _shot_cd > 0.0:
+		return false
+	if launch_shots_left <= 0:
+		_show_action_hint("RELOAD: DRAG!", Color(1.0, 0.72, 0.34))
+		return false
+	launch_shots_left -= 1
+	_shot_cd = LAUNCH_SHOT_COOLDOWN
+	_perform_brake_and_fire()
+	return true
 
 
 func _perform_launch(dir: Vector2, power_ratio: float) -> void:
@@ -397,12 +408,15 @@ func _perform_launch(dir: Vector2, power_ratio: float) -> void:
 	var launch_speed := hero_data.max_launch_speed * clamped_power
 	velocity = launch_dir * launch_speed
 	last_aim_dir = launch_dir
-	charge_tier = 0
-	torin_shots_left = TORIN_MAX_SHOTS_PER_DRAG
-	_torin_shot_cd = 0.0
+	var war_hall_tier := _get_war_hall_mastery_tier()
+	charge_tier = 1 if (hero_id == "kip" and war_hall_tier >= 3) else 0
+	launch_shots_left = get_max_launch_shots()
+	_shot_cd = 0.0
+	_war_hall_reloaded_this_launch = false
 	_cruise_timer = CRUISE_DURATION
 	_recoil_window_timer = 0.0
 	_kip_bounce_streak = 0
+	_sync_shadow_phase_collision()
 
 	AudioManager.play_launch(clamped_power)
 	VFXManager.spawn_burst(global_position, hero_data.accent_color, 10, 130.0, -launch_dir, 65.0)
@@ -412,8 +426,6 @@ func _perform_launch(dir: Vector2, power_ratio: float) -> void:
 
 
 func _perform_brake_and_fire() -> void:
-	if not _try_consume_torin_shot():
-		return
 	# Pure momentum aim along current travel direction
 	var aim_dir := velocity.normalized() if velocity.length() > 1.0 else last_aim_dir
 	last_aim_dir = aim_dir
@@ -421,7 +433,7 @@ func _perform_brake_and_fire() -> void:
 	charge_tier = 0
 	_kip_bounce_streak = 0
 
-	# Apply hero-specific brake physics (Kip crisp stop, Bramble controlled backward recoil!)
+	# Apply hero-specific brake physics (Vael crisp stop, Torin heavy backward recoil!)
 	var pre_speed := velocity.length()
 	velocity = velocity * hero_data.brake_damping
 	if hero_id == "bramble":
@@ -432,6 +444,7 @@ func _perform_brake_and_fire() -> void:
 	else:
 		_recoil_window_timer = 0.0
 		_cruise_timer = 0.0
+	_sync_shadow_phase_collision()
 
 	_set_pose_override("brake_fire", 0.16)
 	if _sprite != null:
@@ -439,6 +452,56 @@ func _perform_brake_and_fire() -> void:
 
 	fire_signature_weapon(global_position, aim_dir, fired_tier, 1.0, true)
 	brake_fired.emit(global_position, aim_dir, fired_tier, hero_id)
+
+
+func _vael_bounces_for_tier(tier: int, extra_bounces: int = 0) -> int:
+	var base_bounces := 3 if tier >= 4 else (2 if tier >= 2 else 1)
+	return maxi(1, base_bounces + maxi(extra_bounces, 0))
+
+
+func fire_vael_echo_beam(
+	origin: Vector2,
+	aim_dir: Vector2,
+	tier: int,
+	power_scale: float = 0.72,
+	extra_bounces: int = 0,
+	delay: float = 0.14
+) -> void:
+	var dir := aim_dir.normalized() if aim_dir.length_squared() > 0.001 else last_aim_dir
+	if delay <= 0.0:
+		_spawn_vael_rail_beam(origin, dir, tier, power_scale, extra_bounces, true)
+		return
+	_echo_timers.append({
+		"t": delay,
+		"origin": origin,
+		"dir": dir,
+		"tier": tier,
+		"power_scale": power_scale,
+		"extra_bounces": extra_bounces,
+	})
+
+
+func _spawn_vael_rail_beam(
+	origin: Vector2,
+	dir: Vector2,
+	tier: int,
+	power_scale: float,
+	extra_bounces: int,
+	is_echo: bool
+) -> void:
+	var base_dmg := RunManager.get_weapon_damage(hero_data.base_weapon_damage, tier) * power_scale
+	var container := _get_entities_container()
+	var bolt: RivetRailBolt = RAIL_BOLT_SCRIPT.new()
+	container.add_child(bolt)
+	var bounces := _vael_bounces_for_tier(tier, extra_bounces)
+	bolt.setup(origin + dir * 10.0, dir, base_dmg, tier, bounces)
+	if is_echo:
+		AudioManager.play_rail_shot(maxi(tier - 1, 0))
+		VFXManager.spawn_burst(origin + dir * 10.0, Color(0.45, 0.95, 1.0), 6, 130.0, dir, 35.0)
+	else:
+		AudioManager.play_rail_shot(tier)
+		VFXManager.add_camera_shake(0.36 if tier >= 3 else 0.16, -dir)
+		VFXManager.spawn_burst(origin + dir * 10.0, hero_data.accent_color, 8, 155.0, dir, 40.0)
 
 
 func fire_signature_weapon(
@@ -453,32 +516,26 @@ func fire_signature_weapon(
 	var container := _get_entities_container()
 
 	if hero_id == "bramble":
-		var pellet_count := 12 if tier >= 3 else (8 if tier == 2 else 5)
-		var spread_deg := 46.0 if tier >= 3 else (38.0 if tier == 2 else 30.0)
-		var per_pellet_dmg := (base_dmg * 1.45) / float(pellet_count)
+		var pellet_count := 8 if tier >= 3 else (6 if tier == 2 else 4)
+		var spread_deg := 30.0 if tier >= 3 else (24.0 if tier == 2 else 18.0)
+		var per_pellet_dmg := (base_dmg * 1.20) / float(pellet_count)
 		var kb := 220.0 if tier >= 2 else 110.0
 		var crack := tier >= 3
 		var slag := tier >= 3
 		for i in range(pellet_count):
 			var frac := 0.0 if pellet_count <= 1 else (float(i) / float(pellet_count - 1)) - 0.5
-			var ang := frac * deg_to_rad(spread_deg) + randf_range(-0.025, 0.025)
+			var ang := frac * deg_to_rad(spread_deg) + randf_range(-0.02, 0.02)
 			var p_dir := dir.rotated(ang)
 			var pellet: KickbackFlakPellet = FLAK_PELLET_SCRIPT.new()
 			container.add_child(pellet)
-			pellet.setup(origin + p_dir * 8.0, p_dir, per_pellet_dmg, tier, kb, crack, slag)
+			pellet.setup(origin + p_dir * 8.0, p_dir, per_pellet_dmg, tier, kb, crack, slag, 1)
 		if trigger_side_splits:
 			AudioManager.play_flak_shot(tier)
 			VFXManager.add_camera_shake(0.32 if tier >= 3 else 0.18, -dir)
 			VFXManager.spawn_burst(origin + dir * 10.0, Color(1.0, 0.65, 0.22), 10, 165.0, dir, spread_deg)
 	else:
-		# Kip Arcane Rail-Bow (and clean fallback for Vesper/Volt)
-		var bolt: RivetRailBolt = RAIL_BOLT_SCRIPT.new()
-		container.add_child(bolt)
-		bolt.setup(origin + dir * 10.0, dir, base_dmg, tier)
-		if trigger_side_splits:
-			AudioManager.play_rail_shot(tier)
-			VFXManager.add_camera_shake(0.36 if tier >= 3 else 0.14, -dir)
-			VFXManager.spawn_burst(origin + dir * 10.0, hero_data.accent_color, 8, 155.0, dir, 45.0)
+		# Vael Precision Ricocheting Rail-Lance (ONE crisp sniper beam, NEVER a shotgun fan!)
+		_spawn_vael_rail_beam(origin, dir, tier, power_scale, 0, not trigger_side_splits)
 
 
 func _physics_process(delta: float) -> void:
@@ -501,6 +558,7 @@ func _physics_process(delta: float) -> void:
 
 	# Move & collide with remainder bounce (up to 2 iterations/frame)
 	_move_and_bounce(delta)
+	_sync_shadow_phase_collision()
 
 	if velocity.length() > 5.0:
 		last_aim_dir = velocity.normalized()
@@ -509,7 +567,7 @@ func _physics_process(delta: float) -> void:
 	if is_dragging:
 		_update_trajectory_preview()
 
-	# Check bullet grazing (Focus Ring) and Overdrive bullet-eating
+	# Check bullet grazing (Focus Ring), Shadow Phase shimmer, and Overdrive bullet-eating
 	_check_nearby_enemy_bullets(real_delta)
 
 	# Update visuals: animations, squash recovery, charge trail
@@ -519,12 +577,12 @@ func _physics_process(delta: float) -> void:
 func _update_timers(delta: float, real_delta: float) -> void:
 	if _recoil_window_timer > 0.0:
 		_recoil_window_timer = maxf(0.0, _recoil_window_timer - delta)
-	if _stationary_shot_cd > 0.0:
-		_stationary_shot_cd = maxf(0.0, _stationary_shot_cd - real_delta)
-	if _torin_shot_cd > 0.0:
-		_torin_shot_cd = maxf(0.0, _torin_shot_cd - real_delta)
-	if _torin_empty_msg_cd > 0.0:
-		_torin_empty_msg_cd = maxf(0.0, _torin_empty_msg_cd - real_delta)
+	if _shot_cd > 0.0:
+		_shot_cd = maxf(0.0, _shot_cd - real_delta)
+	if _hint_msg_cd > 0.0:
+		_hint_msg_cd = maxf(0.0, _hint_msg_cd - real_delta)
+	if _phase_shimmer_cd > 0.0:
+		_phase_shimmer_cd = maxf(0.0, _phase_shimmer_cd - real_delta)
 	if invuln_timer > 0.0:
 		invuln_timer = maxf(0.0, invuln_timer - real_delta)
 	if _overdrive_timer > 0.0:
@@ -538,6 +596,23 @@ func _update_timers(delta: float, real_delta: float) -> void:
 		_hit_flash_timer = maxf(0.0, _hit_flash_timer - real_delta)
 		if _hit_flash_mat != null:
 			_hit_flash_mat.set_shader_parameter("flash_amount", clampf(_hit_flash_timer / 0.14, 0.0, 1.0))
+
+	# Process queued sequential Vael Phantom Echo sniper beams
+	if not _echo_timers.is_empty():
+		for i in range(_echo_timers.size() - 1, -1, -1):
+			var echo: Dictionary = _echo_timers[i]
+			echo["t"] = float(echo["t"]) - delta
+			if float(echo["t"]) <= 0.0:
+				_echo_timers.remove_at(i)
+				if RunManager.is_run_active and hp > 0:
+					_spawn_vael_rail_beam(
+						echo["origin"],
+						echo["dir"],
+						int(echo["tier"]),
+						float(echo["power_scale"]),
+						int(echo["extra_bounces"]),
+						true
+					)
 
 	# Clean up temporary swarmer-slicing collision exceptions
 	for i in range(_temp_exceptions.size() - 1, -1, -1):
@@ -581,7 +656,10 @@ func _update_focus_energy(real_delta: float) -> void:
 			if was_dragging:
 				_perform_launch(aim_dir, power)
 	else:
-		focus_energy = minf(focus_max, focus_energy + FOCUS_RECHARGE_RATE * real_delta)
+		var recharge_mult := 1.0
+		if RunManager != null and RunManager.has_method("get_focus_recharge_multiplier"):
+			recharge_mult = float(RunManager.call("get_focus_recharge_multiplier"))
+		focus_energy = minf(focus_max, focus_energy + FOCUS_RECHARGE_RATE * recharge_mult * real_delta)
 
 
 func _move_and_bounce(delta: float) -> void:
@@ -630,7 +708,10 @@ func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2)
 		_kip_bounce_streak = mini(_kip_bounce_streak + 1, 3)
 		kip_bonus = float(_kip_bounce_streak) * 0.05
 
-	var retention := clampf(hero_data.wall_bounce_retention + oc_bonus + kip_bonus, 0.80, 1.02)
+	var retention_passive := 0.0
+	if RunManager != null and RunManager.has_method("get_bounce_retention_bonus"):
+		retention_passive = float(RunManager.call("get_bounce_retention_bonus"))
+	var retention := clampf(hero_data.wall_bounce_retention + oc_bonus + kip_bonus + retention_passive, 0.80, 1.04)
 	var max_allowed_speed := hero_data.max_launch_speed * (1.16 if overclock_lv > 0 else 1.08)
 	var new_speed := clampf(prev_speed * retention, 95.0, max_allowed_speed)
 	velocity = dir * new_speed
@@ -643,15 +724,22 @@ func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2)
 	while last_wall_hits.size() > 2:
 		last_wall_hits.remove_at(0)
 
-	# Bramble passive: Pinball Recoil!
+	# Torin passive: Forge Recoil (+ War Hall Tier 2+ Mastery 1x bonus shell reload per launch!)
 	var was_recoil := false
 	if hero_id == "bramble" and _recoil_window_timer > 0.0:
 		was_recoil = true
 		_recoil_window_timer = 0.0
 		add_charge_tier(1)
 		add_focus_energy(0.30)
-		VFXManager.spawn_damage_number(global_position + Vector2(0, -16), "RECOIL +1!", Color(1.0, 0.86, 0.28), true)
+		var got_reload := false
+		if _get_war_hall_mastery_tier() >= 2 and not _war_hall_reloaded_this_launch and launch_shots_left < TORIN_MAX_SHOTS_PER_DRAG:
+			_war_hall_reloaded_this_launch = true
+			launch_shots_left = mini(TORIN_MAX_SHOTS_PER_DRAG, launch_shots_left + 1)
+			got_reload = true
+		var msg := "RECOIL +1 SHELL!" if got_reload else "RECOIL +1!"
+		VFXManager.spawn_damage_number(global_position + Vector2(0, -16), msg, Color(1.0, 0.86, 0.28), true)
 		VFXManager.spawn_burst(hit_pos, Color(1.0, 0.72, 0.22), 12, 160.0, normal, 130.0)
+	_sync_shadow_phase_collision()
 
 	# Audio, Hitstop, Camera Shake, Arena Wall Rim Pulse
 	AudioManager.play_bounce(charge_tier)
@@ -696,9 +784,11 @@ func _handle_enemy_collision(enemy: Node2D, hit_pos: Vector2, normal: Vector2) -
 	if can_ram:
 		var ram_dmg := RunManager.get_ram_damage(hero_data.base_ram_damage, charge_tier)
 		var hit_dir := velocity.normalized() if speed > 1.0 else -normal
+		var ram_kb := 225.0 if hero_id == "bramble" else 170.0
+		var ram_crack := (hero_id == "bramble" and charge_tier >= 1) or charge_tier >= 2
 		var result := {}
 		if enemy.has_method("take_hit"):
-			result = enemy.take_hit(ram_dmg, hit_dir, "ram", false, 180.0, charge_tier)
+			result = enemy.take_hit(ram_dmg, hit_dir, "ram", ram_crack, ram_kb, charge_tier, charge_tier >= 2)
 		var killed: bool = bool(result.get("killed", false))
 		var blocked: bool = bool(result.get("blocked", false))
 
@@ -783,6 +873,10 @@ func _check_nearby_enemy_bullets(_real_delta: float) -> void:
 				VFXManager.spawn_burst(bullet_2d.global_position, Color(1.0, 0.90, 0.35), 5, 110.0)
 				bullet_2d.queue_free()
 			continue
+		# Vael Shadow Phase: crisp cyan shimmer as bullets pass cleanly through
+		if is_shadow_phasing() and dist <= PLAYER_RADIUS + 5.0 and _phase_shimmer_cd <= 0.0:
+			_phase_shimmer_cd = 0.14
+			VFXManager.spawn_burst(bullet_2d.global_position, Color(0.36, 0.96, 1.0), 4, 95.0, Vector2.ZERO, 360.0)
 		# Bullet graze detection during Focus Ring
 		if is_focus_active and dist <= GRAZE_RADIUS:
 			var bid := bullet_2d.get_instance_id()
@@ -886,6 +980,28 @@ func take_damage(amount: int, source_pos: Vector2 = Vector2.ZERO) -> void:
 	if is_invulnerable():
 		return
 
+	# Blood Shield (Chapel T3+ Perk): cheat death once per run at 1 HP!
+	if hp - amount <= 0 and has_blood_shield:
+		has_blood_shield = false
+		if RunManager != null and RunManager.has_method("consume_blood_shield"):
+			RunManager.call("consume_blood_shield")
+		hp = 1
+		RunManager.current_hp = hp
+		RunManager.hp_changed.emit(hp, max_hp)
+		invuln_timer = 1.4
+		_hit_flash_timer = 0.20
+		if _hit_flash_mat != null:
+			_hit_flash_mat.set_shader_parameter("flash_amount", 1.0)
+		AudioManager.play_player_hurt()
+		VFXManager.trigger_hitstop(0.085)
+		var shield_kick := (global_position - source_pos).normalized() if source_pos != Vector2.ZERO else Vector2.DOWN
+		VFXManager.add_camera_shake(0.68, shield_kick)
+		VFXManager.spawn_burst(global_position, Color(0.95, 0.14, 0.22), 26, 210.0, Vector2.ZERO, 360.0)
+		VFXManager.spawn_burst(global_position, Color(1.0, 0.72, 0.78), 10, 150.0, Vector2.ZERO, 360.0)
+		VFXManager.spawn_shockwave_ring(global_position, 155.0, Color(0.96, 0.18, 0.26), 0.36, 0.0, true)
+		VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "BLOOD SHIELD!", Color(1.0, 0.26, 0.34), true)
+		return
+
 	hp = maxi(0, hp - amount)
 	RunManager.current_hp = hp
 	RunManager.hp_changed.emit(hp, max_hp)
@@ -924,6 +1040,7 @@ func heal(amount: int) -> void:
 
 func add_charge_tier(delta_tier: int) -> void:
 	charge_tier = clampi(charge_tier + delta_tier, 0, RunManager.get_max_charge_tier())
+	_sync_shadow_phase_collision()
 
 
 func add_focus_energy(ratio: float) -> void:
@@ -950,6 +1067,14 @@ func get_magnet_radius() -> float:
 
 func is_invulnerable() -> bool:
 	return RunManager.god_mode or invuln_timer > 0.0 or is_overdrive_active
+
+
+func is_shadow_phasing() -> bool:
+	return hero_id == "kip" and charge_tier >= 3 and velocity.length() >= RAM_SPEED_THRESHOLD and hp > 0 and RunManager.is_run_active
+
+
+func _sync_shadow_phase_collision() -> void:
+	set_collision_layer_value(3, not is_shadow_phasing())
 
 
 func is_ram_speed() -> bool:
@@ -982,7 +1107,11 @@ func _update_outline_shader() -> void:
 	if _hit_flash_mat == null:
 		return
 	var outline_col := Color(0.96, 0.93, 0.85, 1.0) # Tier 0: Crisp Warm Ivory
-	if is_overdrive_active or charge_tier >= 4:
+	if is_shadow_phasing():
+		# Vael Shadow Phase: crisp phantom electric cyan glow
+		var sp := 0.5 + 0.5 * sin(_outline_pulse_time * 18.0)
+		outline_col = Color(0.24, 0.94, 1.0, 1.0).lerp(Color(0.84, 1.0, 1.0, 1.0), sp * 0.55)
+	elif is_overdrive_active or charge_tier >= 4:
 		# Tier 4 / Overdrive: Blinding Solar White-Gold (fast pulse)
 		var fast_pulse := 0.5 + 0.5 * sin(_outline_pulse_time * 22.0)
 		outline_col = Color(1.0, 0.97, 0.68, 1.0).lerp(Color(1.0, 0.82, 0.30, 1.0), (1.0 - fast_pulse) * 0.35)
@@ -1010,9 +1139,11 @@ func _update_visuals(_delta: float, real_delta: float) -> void:
 		if absf(velocity.x) > 18.0:
 			_sprite.flip_h = velocity.x < 0.0
 		if invuln_timer > 0.0:
-			_sprite.modulate.a = 0.35 if int(Time.get_ticks_msec() / 55) % 2 == 0 else 1.0
+			_sprite.modulate = Color(1.0, 1.0, 1.0, 0.35 if int(Time.get_ticks_msec() / 55) % 2 == 0 else 1.0)
+		elif is_shadow_phasing():
+			_sprite.modulate = Color(0.72, 0.96, 1.0, 0.74)
 		else:
-			_sprite.modulate.a = 1.0
+			_sprite.modulate = Color.WHITE
 
 		if _has_sprite_frames and _pose_override == "":
 			var desired := "flight_dash" if (velocity.length() > 42.0 and not is_focus_active) else "idle_focus"

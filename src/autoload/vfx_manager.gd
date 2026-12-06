@@ -15,6 +15,7 @@ var _rng := RandomNumberGenerator.new()
 
 var _damage_number_script: Script = null
 var _shockwave_ring_script: Script = null
+var _recent_popups: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -84,8 +85,18 @@ func spawn_damage_number(world_pos: Vector2, text: String, color: Color = Color.
 		_damage_number_script = load(DAMAGE_NUMBER_PATH)
 	if _damage_number_script == null:
 		return
+	var now_ms := Time.get_ticks_msec()
+	var stack_count := 0
+	for i in range(_recent_popups.size() - 1, -1, -1):
+		var rec: Dictionary = _recent_popups[i]
+		if now_ms - int(rec["t"]) > 240:
+			_recent_popups.remove_at(i)
+		elif (rec["pos"] as Vector2).distance_squared_to(world_pos) <= 28.0 * 28.0:
+			stack_count += 1
+	_recent_popups.append({"pos": world_pos, "t": now_ms})
+	var y_stagger := -8.0 - float(mini(stack_count, 4)) * 13.0
 	var node: Node2D = _damage_number_script.new()
-	node.global_position = world_pos + Vector2(_rng.randf_range(-6.0, 6.0), -8.0)
+	node.global_position = world_pos + Vector2(_rng.randf_range(-5.0, 5.0), y_stagger)
 	_get_vfx_parent().add_child(node)
 	if node.has_method("setup"):
 		node.setup(text, color, is_crit)

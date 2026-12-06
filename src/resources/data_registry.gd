@@ -4,25 +4,46 @@ extends RefCounted
 static var _initialized: bool = false
 static var _heroes: Dictionary = {}
 static var _hero_order: Array[String] = ["kip", "bramble", "vesper", "volt"]
+
 static var _traits: Dictionary = {}
-static var _trait_order: Array[String] = [
-	"wall_spark",
-	"shockwave_brake",
-	"cryo_wake",
-	"split_shot",
-	"phase_graze",
-	"kinetic_leech",
-	"overclock_capacitor",
-	"gravity_snare",
+static var _rune_order: Array[String] = [
+	"crimson_fang",
+	"ember_brand",
+	"rime_shard",
+	"storm_conduit",
+	"phantom_echo",
+	"void_tether",
+	"vampiric_rune",
+	"executioner_brand",
 ]
+static var _passive_order: Array[String] = [
+	"ricochet_mastery",
+	"deadeye_scope",
+	"parry_guard",
+	"blood_chalice",
+	"iron_spurs",
+	"glass_fang",
+	"tempo_surge",
+	"executioner_toll",
+]
+static var _trait_order: Array[String] = []
+
 static var _fusions: Dictionary = {}
-static var _fusion_order: Array[String] = [
-	"prism_storm",
-	"shatter_nova",
-	"chrono_surge",
-	"singularity_pinball",
-	"seismic_resonance",
+static var _tier1_evolution_order: Array[String] = [
+	"hemo_pyre",
+	"glacial_storm",
+	"astral_lance",
+	"abyssal_maul",
+	"frost_shatter",
+	"reaper_oath",
 ]
+static var _tier2_apex_order: Array[String] = [
+	"eclipse_singularity",
+	"tempest_of_ruin",
+	"crimson_sovereign",
+]
+static var _fusion_order: Array[String] = []
+
 static var _enemies: Dictionary = {}
 static var _sectors: Dictionary = {}
 
@@ -31,6 +52,12 @@ static func _ensure_initialized() -> void:
 	if _initialized:
 		return
 	_initialized = true
+	_trait_order.clear()
+	_trait_order.append_array(_rune_order)
+	_trait_order.append_array(_passive_order)
+	_fusion_order.clear()
+	_fusion_order.append_array(_tier1_evolution_order)
+	_fusion_order.append_array(_tier2_apex_order)
 	_init_heroes()
 	_init_traits()
 	_init_fusions()
@@ -42,12 +69,12 @@ static func _init_heroes() -> void:
 	var kip := CharacterData.new()
 	kip.id = "kip"
 	kip.display_name = "Vael"
-	kip.title = "The Ashbound Hunter"
-	kip.bio = "A grim crypt stalker armed with a runed iron arbalest. Stops on a dime to loose piercing bolts."
-	kip.weapon_name = "Runed Iron Rail-Bow"
+	kip.title = "Precision Sniper-Assassin"
+	kip.bio = "A grim crypt stalker wielding a Runed Rail-Lance. Stops on a dime to thread ricocheting piercers."
+	kip.weapon_name = "Runed Rail-Lance"
 	kip.passive_name = "Hunter's Momentum"
-	kip.passive_desc = "Wall ricochets sharpen speed (+5%/bounce) and build Charge Tiers for devastating piercers."
-	kip.physics_tag = "Dead Stop (0.12x) • Piercing Rail Lance"
+	kip.passive_desc = "1 ricocheting piercing beam per launch; Max Charge phases through bullets."
+	kip.physics_tag = "Dead Stop (0.12x) • 1 Ricochet Beam"
 	kip.playable = true
 	kip.accent_color = Color(0.45, 0.82, 0.92)
 	kip.secondary_color = Color(0.92, 0.72, 0.34)
@@ -64,12 +91,12 @@ static func _init_heroes() -> void:
 	var bramble := CharacterData.new()
 	bramble.id = "bramble"
 	bramble.display_name = "Torin"
-	bramble.title = "The Cinder Breacher"
-	bramble.bio = "Scarred dungeon sapper hauling a furnace blunderbuss. Blasts backward off heavy flak volleys."
+	bramble.title = "Heavy Recoil-Brawler"
+	bramble.bio = "Scarred dungeon sapper hauling a Cinder Blunderbuss. Blasts backward off heavy flak shells."
 	bramble.weapon_name = "Cinder Blunderbuss"
 	bramble.passive_name = "Forge Recoil"
-	bramble.passive_desc = "Slamming a wall within 0.55s of Firing grants +1 Charge Tier & +30% Focus!"
-	bramble.physics_tag = "Recoil Blast (-0.58x) • Shield-Shattering Flak"
+	bramble.passive_desc = "2 recoil flak shells per launch; wall-slams ignite Forge Recoil."
+	bramble.physics_tag = "Recoil Blast (-0.58x) • 2 Flak Shells"
 	bramble.playable = true
 	bramble.accent_color = Color(0.92, 0.34, 0.18)
 	bramble.secondary_color = Color(0.96, 0.72, 0.26)
@@ -129,101 +156,236 @@ static func _init_heroes() -> void:
 
 
 static func _init_traits() -> void:
+	# --------------------------------------------------------------------------
+	# 8 Active Runes (kind = "rune", max_level = 3)
+	# --------------------------------------------------------------------------
 	_add_trait(
-		"wall_spark",
-		"Rune-Spark",
-		"Wall bounces fire perpendicular arcane sparks into the arena.",
+		"crimson_fang",
+		"Crimson Fang",
+		"Inflicts Bleed stacks; moving enemies bleed faster.",
 		[
-			"Wall bounces fire 1 perpendicular Rune-Spark into the arena.",
-			"Wall bounces fire 2 perpendicular Rune-Sparks (+20% damage).",
-			"Wall bounces fire 3 piercing Rune-Sparks (+40% damage).",
+			"Hits inflict 1 Bleed stack; moving enemies take +50% Bleed tick DMG.",
+			"Hits inflict 2 Bleed stacks with stronger hemorrhage ticks.",
+			"Hits inflict 3 Bleed stacks for rapid stacking hemorrhage.",
 		],
-		Color(0.32, 0.88, 1.0),
-		"ricochet"
+		Color(0.92, 0.20, 0.28),
+		"bleed",
+		"rune",
+		false
 	)
 	_add_trait(
-		"shockwave_brake",
-		"Quake Brake",
-		"Brake & Fire unleashes a bullet-clearing shockwave blast.",
+		"ember_brand",
+		"Ember Brand",
+		"Ignites foes with Burn DoT; killing burning foes triggers a tight 26px ignition splash.",
 		[
-			"Brake & Fire emits a 75px shockwave that clears enemy bullets.",
-			"Brake & Fire emits a 105px shockwave (+35% blast damage).",
-			"Brake & Fire emits a massive 135px shockwave (+70% blast damage).",
+			"Hits inflict Burn DoT; slaying burning foes triggers a 26px ignition splash.",
+			"Stronger Burn (+40% DoT) & +35% ignition splash damage.",
+			"Searing Burn (+80% DoT); ignition splash spreads fresh Burn stacks.",
 		],
-		Color(1.0, 0.62, 0.24),
-		"brake"
+		Color(1.0, 0.46, 0.16),
+		"burn",
+		"rune",
+		false
 	)
 	_add_trait(
-		"cryo_wake",
-		"Frost Wake",
-		"High-speed flight leaves icy slipstream zones that chill enemies.",
+		"rime_shard",
+		"Rime Shard",
+		"Clean on-hit Frostbite slow & Brittle (+DMG taken).",
 		[
-			"Flying >400 px/s drops frost zones chilling enemies (-30% speed, 3s).",
-			"Frost zones chill enemies by -45% speed and deal light frostbite.",
-			"Frost zones chill enemies by -60% speed and widen their slipstream.",
+			"Hits inflict Frostbite (-25% speed) & Brittle (+20% DMG taken, 3.2s).",
+			"Hits inflict Frostbite (-35% speed) & Brittle (+28% DMG taken, 3.2s).",
+			"Hits inflict Frostbite (-45% speed) & Brittle (+35% DMG taken, 3.2s).",
 		],
-		Color(0.48, 0.92, 1.0),
-		"momentum"
+		Color(0.45, 0.88, 1.0),
+		"frost",
+		"rune",
+		false
 	)
 	_add_trait(
-		"split_shot",
-		"Volley Split",
-		"Brake & Fire launches additional angled side projectiles.",
+		"storm_conduit",
+		"Storm Conduit",
+		"Chain lightning arcs on weapon hits & wall bounces.",
 		[
-			"Brake & Fire adds +1 angled side shot (-20% damage per split).",
-			"Brake & Fire adds +2 angled side shots (-20% damage per split).",
-			"Brake & Fire adds +3 wide-fan side shots (-20% damage per split).",
+			"Hits & wall bounces arc chain lightning to 1 nearby foe.",
+			"Chain lightning jumps to 2 foes (+12% arc scaling).",
+			"Chain lightning jumps to 3 foes (+24% arc scaling).",
 		],
-		Color(0.98, 0.85, 0.30),
-		"brake"
+		Color(0.42, 0.82, 1.0),
+		"lightning",
+		"rune",
+		false
 	)
 	_add_trait(
-		"phase_graze",
-		"Blink Graze",
-		"Grazing enemy bullets during Focus Ring refills Focus & grants Charge.",
+		"phantom_echo",
+		"Phantom Echo",
+		"Vael: delayed echo beam (+1 bounce at Lv.2+); Torin: delayed flak aftershock.",
 		[
-			"Grazing bullets in Focus Ring restores 20% Focus & +1 Charge Tier.",
-			"Grazing bullets in Focus Ring restores 30% Focus & +1 Charge Tier.",
-			"Grazing bullets in Focus Ring restores 40% Focus & +1 Charge Tier.",
+			"Fires a delayed echo strike at 38% power (Vael: beam; Torin: flak aftershock).",
+			"Delayed echo deals 50% power (+1 Vael bounce) with sharper impact.",
+			"Delayed echo deals 65% power (+1 Vael bounce) and copies Rune statuses.",
 		],
-		Color(0.80, 0.50, 1.0),
-		"focus"
+		Color(0.76, 0.56, 1.0),
+		"echo",
+		"rune",
+		false
 	)
 	_add_trait(
-		"kinetic_leech",
-		"Soul Leech",
-		"High-speed ramming restores momentum and detonates slain foes.",
+		"void_tether",
+		"Void Tether",
+		"Micro-pull grouping enemies into tight bank-shot corridors.",
 		[
-			"Ramming boosts speed +15% and triggers a mini-blast on kill.",
-			"Ramming boosts speed +22% and triggers a wider blast on kill.",
-			"Ramming boosts speed +30% and triggers a fierce blast on kill.",
+			"Hits & bounces emit a tight 32px Void pull nudging foes into line.",
+			"Stronger 40px Void pull aligning clustered enemies.",
+			"Dense 48px Void pull drawing packs into clean bank lines.",
 		],
-		Color(0.32, 0.96, 0.62),
-		"momentum"
+		Color(0.62, 0.36, 0.96),
+		"void",
+		"rune",
+		false
 	)
 	_add_trait(
-		"overclock_capacitor",
-		"Overcharge Rune",
-		"Unlocks Tier 4 OVERDRIVE (4.5x) and boosts bounce speed retention.",
+		"vampiric_rune",
+		"Vampiric Rune",
+		"Rare: Bleed & crit kills charge Blood Surge (18 charge = +1 HP).",
 		[
-			"Unlocks Tier 4 OVERDRIVE (4.5x dmg) & +6% bounce speed retention.",
-			"Tier 4 OVERDRIVE (4.5x dmg) & +10% bounce speed retention.",
-			"Tier 4 OVERDRIVE (4.5x dmg) & +14% bounce speed retention.",
+			"Bleed & Crit kills charge Blood Surge (+1.0/kill; 18 charge = +1 HP).",
+			"Faster Blood Surge (+1.4 charge per Bleed/Crit kill; 18 = +1 HP).",
+			"Rapid Blood Surge (+1.8 charge per Bleed/Crit kill; 18 = +1 HP).",
 		],
-		Color(1.0, 0.92, 0.32),
-		"ricochet"
+		Color(0.84, 0.14, 0.34),
+		"blood",
+		"rune",
+		true
 	)
 	_add_trait(
-		"gravity_snare",
-		"Vortex Snare",
-		"Weapon hits and Brake & Fire pull nearby enemies inward.",
+		"executioner_brand",
+		"Executioner's Brand",
+		"Rare: Stacks Hunter's Mark and executes low-HP foes.",
 		[
-			"Weapon hits & Brake & Fire gently pull nearby foes inward (95px).",
-			"Stronger inward vortex pull across 125px radius.",
-			"Crushing gravity snare across 155px radius.",
+			"Hits stack Hunter's Mark (+12% DMG/stack); executes non-bosses below 15% HP.",
+			"Hunter's Mark stacks; executes non-bosses below 20% HP.",
+			"Hunter's Mark stacks; executes non-bosses below 24% HP.",
 		],
-		Color(0.62, 0.42, 1.0),
-		"brake"
+		Color(0.98, 0.78, 0.24),
+		"execute",
+		"rune",
+		true
+	)
+
+	# --------------------------------------------------------------------------
+	# 8 Tactical Passives (kind = "passive", max_level = 3, ZERO Magnet)
+	# --------------------------------------------------------------------------
+	_add_trait(
+		"ricochet_mastery",
+		"Ricochet Mastery",
+		"+12%/+24%/+38% DMG per Charge Tier & +4% bounce retention per level.",
+		[
+			"+12% DMG per Charge Tier & +4% wall bounce speed retention.",
+			"+24% DMG per Charge Tier & +8% wall bounce speed retention.",
+			"+38% DMG per Charge Tier & +12% wall bounce speed retention.",
+		],
+		Color(0.36, 0.92, 0.88),
+		"ricochet",
+		"passive",
+		false
+	)
+	_add_trait(
+		"deadeye_scope",
+		"Deadeye Scope",
+		"+8%/+16%/+24% Bank-Shot Crit Chance & +18%/+36%/+55% Crit DMG.",
+		[
+			"+8% Bank-Shot Crit Chance & +18% Crit Damage.",
+			"+16% Bank-Shot Crit Chance & +36% Crit Damage.",
+			"+24% Bank-Shot Crit Chance & +55% Crit Damage.",
+		],
+		Color(1.0, 0.82, 0.26),
+		"crit",
+		"passive",
+		false
+	)
+	_add_trait(
+		"parry_guard",
+		"Parry Guard",
+		"Skill-timed Brake reflects nearby bullets straight back as golden bolts.",
+		[
+			"Brake reflects enemy bullets within 32px straight back as golden bolts (2.5s CD).",
+			"Deflect radius 38px; reflected bolts +1 Charge Tier & 1 bounce (2.0s CD).",
+			"Deflect radius 44px; lethal reflected bolts +1 Charge Tier & 1 bounce (1.5s CD).",
+		],
+		Color(0.96, 0.86, 0.42),
+		"defense",
+		"passive",
+		false
+	)
+	_add_trait(
+		"blood_chalice",
+		"Blood Chalice",
+		"Restore +1 HP every 36/28/22 kills.",
+		[
+			"Restore +1 HP every 36 enemy kills.",
+			"Restore +1 HP every 28 enemy kills.",
+			"Restore +1 HP every 22 enemy kills.",
+		],
+		Color(0.86, 0.22, 0.30),
+		"sustain",
+		"passive",
+		false
+	)
+	_add_trait(
+		"iron_spurs",
+		"Iron Spurs",
+		"Ramming cracks shields, deals +18%/+36%/+55% ram DMG & inflicts Bleed.",
+		[
+			"Ramming cracks front shields, deals +18% Ram DMG & inflicts 1 Bleed stack.",
+			"Ramming shatters shields, deals +36% Ram DMG & inflicts 2 Bleed stacks.",
+			"Ramming shatters shields, deals +55% Ram DMG & inflicts 3 Bleed stacks.",
+		],
+		Color(0.92, 0.56, 0.24),
+		"ram",
+		"passive",
+		false
+	)
+	_add_trait(
+		"glass_fang",
+		"Glass Fang",
+		"+18%/+32%/+48% ALL damage, -1 Max HP risk-reward.",
+		[
+			"+18% ALL Weapon & Ram DMG, -1 Max HP (min 1 HP).",
+			"+32% ALL Weapon & Ram DMG.",
+			"+48% ALL Weapon & Ram DMG.",
+		],
+		Color(0.98, 0.30, 0.48),
+		"risk",
+		"passive",
+		false
+	)
+	_add_trait(
+		"tempo_surge",
+		"Tempo Surge",
+		"+25%/+50%/+75% Focus recharge & bullet grazing grants +1 Charge Tier.",
+		[
+			"+25% Focus recharge; grazing bullets during Focus grants +1 Charge Tier.",
+			"+50% Focus recharge; grazing restores +18% Focus & +1 Charge Tier.",
+			"+75% Focus recharge; grazing restores +30% Focus & +1 Charge Tier.",
+		],
+		Color(0.48, 0.88, 1.0),
+		"focus",
+		"passive",
+		false
+	)
+	_add_trait(
+		"executioner_toll",
+		"Executioner's Toll",
+		"+12%/+24%/+38% DMG vs Elites/Bosses & +10%/+20%/+32% Shards.",
+		[
+			"+12% DMG vs Elites & Bosses; +10% Relic Shards earned.",
+			"+24% DMG vs Elites & Bosses; +20% Relic Shards earned.",
+			"+38% DMG vs Elites & Bosses; +32% Relic Shards earned.",
+		],
+		Color(0.84, 0.64, 0.98),
+		"greed",
+		"passive",
+		false
 	)
 
 
@@ -233,7 +395,9 @@ static func _add_trait(
 	short_desc: String,
 	level_descs: Array[String],
 	color: Color,
-	category: String
+	category: String,
+	kind: String = "rune",
+	is_rare: bool = false
 ) -> void:
 	var t := TraitData.new()
 	t.id = id
@@ -242,50 +406,100 @@ static func _add_trait(
 	t.level_descriptions = level_descs
 	t.accent_color = color
 	t.category = category
+	t.kind = kind
+	t.is_rare = is_rare
 	t.max_level = 3
 	_traits[id] = t
 
 
 static func _init_fusions() -> void:
+	# --------------------------------------------------------------------------
+	# 6 Tier-1 Evolutions (tier = 1, require BOTH Runes at Lv.3)
+	# --------------------------------------------------------------------------
 	_add_fusion(
-		"prism_storm",
-		"Prism Storm",
-		"wall_spark",
-		"split_shot",
-		"Every wall bounce fires a 3-way fan of your Signature Weapon at 50% power!",
-		Color(0.45, 0.95, 1.0)
+		"hemo_pyre",
+		"Hemopyre",
+		"crimson_fang",
+		"ember_brand",
+		"Bleeding & burning foes erupt in blazing blood-fire detonations on kill or at 5+ stacks!",
+		Color(1.0, 0.32, 0.18),
+		1
 	)
 	_add_fusion(
-		"shatter_nova",
-		"Shatter Nova",
-		"shockwave_brake",
-		"cryo_wake",
-		"Brake & Fire detonates ALL active Frost Wake nodes simultaneously for 3x Shatter damage!",
-		Color(0.55, 0.92, 1.0)
+		"glacial_storm",
+		"Glacial Storm",
+		"rime_shard",
+		"storm_conduit",
+		"Chain lightning shatters Brittle targets with cryo-arc overloads (+60% arc DMG)!",
+		Color(0.42, 0.94, 1.0),
+		1
 	)
 	_add_fusion(
-		"chrono_surge",
-		"Chrono Surge",
-		"phase_graze",
-		"overclock_capacitor",
-		"Reaching Tier 3+ grants 0.5s bullet-eating Overdrive; grazing fires homing lightning sparks!",
-		Color(1.0, 0.88, 0.35)
+		"astral_lance",
+		"Astral Lance",
+		"phantom_echo",
+		"storm_conduit",
+		"Echo strikes unleash supercharged lightning lances that arc between every hit enemy!",
+		Color(0.68, 0.72, 1.0),
+		1
 	)
 	_add_fusion(
-		"singularity_pinball",
-		"Singularity Pinball",
-		"kinetic_leech",
-		"gravity_snare",
-		"Ramming sweeps nearby foes into a trailing vortex; Brake & Fire obliterates the cluster!",
-		Color(0.82, 0.45, 1.0)
+		"abyssal_maul",
+		"Abyssal Maul",
+		"void_tether",
+		"crimson_fang",
+		"Void pulls lacerate dragged enemies with heavy Bleed stacks & +40% cluster DMG!",
+		Color(0.76, 0.24, 0.72),
+		1
 	)
 	_add_fusion(
-		"seismic_resonance",
-		"Seismic Resonance",
-		"wall_spark",
-		"shockwave_brake",
-		"Your last 2 wall bounce points echo your Brake & Fire shockwave simultaneously!",
-		Color(1.0, 0.65, 0.25)
+		"frost_shatter",
+		"Permafrost Spike",
+		"rime_shard",
+		"ember_brand",
+		"Thermal shock! Igniting Frostbitten foes triggers violent 2.6x Shatter spikes!",
+		Color(0.64, 0.88, 1.0),
+		1
+	)
+	_add_fusion(
+		"reaper_oath",
+		"Reaper's Oath",
+		"vampiric_rune",
+		"executioner_brand",
+		"Executions trigger instant Blood Surge healing and burst nearby marked foes!",
+		Color(0.96, 0.24, 0.42),
+		1
+	)
+
+	# --------------------------------------------------------------------------
+	# 3 Tier-2 Apex Hybrids (tier = 2, require 2 Tier-1 Evolutions + Apothecary T4+)
+	# --------------------------------------------------------------------------
+	_add_fusion(
+		"eclipse_singularity",
+		"Eclipse Singularity",
+		"abyssal_maul",
+		"hemo_pyre",
+		"APEX: Tight Void core compresses bleeding, burning foes into a collapsing crimson nova!",
+		Color(1.0, 0.42, 0.86),
+		2
+	)
+	_add_fusion(
+		"tempest_of_ruin",
+		"Tempest of Ruin",
+		"glacial_storm",
+		"astral_lance",
+		"APEX: Wall bounces fire twin aimed ricochet Storm Lances that shatter Chilled foes!",
+		Color(0.55, 0.96, 1.0),
+		2
+	)
+	_add_fusion(
+		"crimson_sovereign",
+		"Crimson Sovereign",
+		"reaper_oath",
+		"hemo_pyre",
+		"APEX: Unlock Charge T4; Hemopyre & Executes launch 3 aimed piercing ricochet crimson daggers!",
+		Color(1.0, 0.76, 0.24),
+		2
 	)
 
 
@@ -295,7 +509,8 @@ static func _add_fusion(
 	trait_a: String,
 	trait_b: String,
 	short_desc: String,
-	color: Color
+	color: Color,
+	tier: int = 1
 ) -> void:
 	var f := FusionRecipe.new()
 	f.id = id
@@ -304,6 +519,7 @@ static func _add_fusion(
 	f.trait_b = trait_b
 	f.short_desc = short_desc
 	f.accent_color = color
+	f.tier = tier
 	_fusions[id] = f
 
 
@@ -368,6 +584,10 @@ static func _init_sectors() -> void:
 	_sectors[s1.id] = s1
 
 
+# ------------------------------------------------------------------------------
+# Hero Getters
+# ------------------------------------------------------------------------------
+
 static func get_hero(id: String) -> CharacterData:
 	_ensure_initialized()
 	if _heroes.has(id):
@@ -393,6 +613,10 @@ static func get_playable_heroes() -> Array[CharacterData]:
 	return result
 
 
+# ------------------------------------------------------------------------------
+# Trait / Rune / Passive Getters
+# ------------------------------------------------------------------------------
+
 static func get_trait(id: String) -> TraitData:
 	_ensure_initialized()
 	return _traits.get(id, null)
@@ -411,6 +635,36 @@ static func get_all_trait_ids() -> Array[String]:
 	return _trait_order.duplicate()
 
 
+static func get_all_runes() -> Array[TraitData]:
+	_ensure_initialized()
+	var result: Array[TraitData] = []
+	for id in _rune_order:
+		result.append(_traits[id])
+	return result
+
+
+static func get_all_passives() -> Array[TraitData]:
+	_ensure_initialized()
+	var result: Array[TraitData] = []
+	for id in _passive_order:
+		result.append(_traits[id])
+	return result
+
+
+static func get_available_runes(include_rare: bool) -> Array[TraitData]:
+	_ensure_initialized()
+	var result: Array[TraitData] = []
+	for id in _rune_order:
+		var t: TraitData = _traits[id]
+		if include_rare or not t.is_rare:
+			result.append(t)
+	return result
+
+
+# ------------------------------------------------------------------------------
+# Evolution & Apex Hybrid Getters
+# ------------------------------------------------------------------------------
+
 static func get_fusion(id: String) -> FusionRecipe:
 	_ensure_initialized()
 	return _fusions.get(id, null)
@@ -420,6 +674,22 @@ static func get_all_fusions() -> Array[FusionRecipe]:
 	_ensure_initialized()
 	var result: Array[FusionRecipe] = []
 	for id in _fusion_order:
+		result.append(_fusions[id])
+	return result
+
+
+static func get_tier1_evolutions() -> Array[FusionRecipe]:
+	_ensure_initialized()
+	var result: Array[FusionRecipe] = []
+	for id in _tier1_evolution_order:
+		result.append(_fusions[id])
+	return result
+
+
+static func get_tier2_apex_hybrids() -> Array[FusionRecipe]:
+	_ensure_initialized()
+	var result: Array[FusionRecipe] = []
+	for id in _tier2_apex_order:
 		result.append(_fusions[id])
 	return result
 
@@ -442,6 +712,19 @@ static func find_fusion_for_pair(a: String, b: String) -> FusionRecipe:
 			return recipe
 	return null
 
+
+static func get_display_name(id: String) -> String:
+	_ensure_initialized()
+	if _traits.has(id):
+		return (_traits[id] as TraitData).display_name
+	if _fusions.has(id):
+		return (_fusions[id] as FusionRecipe).display_name
+	return id
+
+
+# ------------------------------------------------------------------------------
+# Enemy & Sector Getters
+# ------------------------------------------------------------------------------
 
 static func get_enemy(id: String) -> EnemyData:
 	_ensure_initialized()

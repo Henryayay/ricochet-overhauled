@@ -13,8 +13,8 @@ func _configure_stats() -> void:
 	collision_radius = 12.0
 	max_hp = 50.0 + float(wave_number) * 14.0
 	move_speed = 52.0 + minf(float(wave_number) * 1.5, 18.0)
-	xp_value = 17.0
-	shard_value = 5
+	xp_value = 15.0
+	shard_value = 2
 	contact_damage = 1
 	knockback_resistance = 0.35
 	death_burst_color = Color(1.0, 0.24, 0.34)
