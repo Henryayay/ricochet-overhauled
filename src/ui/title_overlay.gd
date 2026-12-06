@@ -1,322 +1,299 @@
 class_name TitleOverlay
 extends CanvasLayer
 
-## Dark-Fantasy Crypt Start Screen (360x640 Portrait).
-## Stylized RICOCHET ZERO gothic banner, Vael & Torin animated pixel-art selector cards,
-## crisp 3-line Controls Card, Blood Forge button, and glowing ember DESCEND CTA.
+## Atmospheric HD Front Page for Ricochet Zero (360x640 logical portrait, layer = 36).
+## Features animated ember ambience, an arcane geometric crest, Cinzel title lockup,
+## optional best-floor pill, and clean Start/Continue, Settings, and Reset Save actions.
 
-signal launch_requested(hero_id: String)
-signal forge_requested
+signal play_requested
+signal settings_requested
+signal reset_save_requested
 
 const UITheme := preload("res://src/ui/dark_fantasy_theme.gd")
 
-var _selected_hero_id: String = "kip"
-var _hero_buttons: Dictionary = {} # hero_id -> Button
-var _hero_badges: Dictionary = {}  # hero_id -> Label
-var _meta_lbl: Label
-var _forge_btn: Button
-var _launch_btn: Button
+var _root: Control
+var _ember_bg: _EmberBackdrop
+var _content_vbox: VBoxContainer
+var _progress_pill: PanelContainer
+var _progress_lbl: Label
+var _play_btn: Button
+var _settings_btn: Button
+var _reset_btn: Button
 var _pulse_time: float = 0.0
 
 
+class _EmberBackdrop extends Control:
+	var _t: float = 0.0
+	var _embers: Array[Dictionary] = []
+	var _rng := RandomNumberGenerator.new()
+
+	func _ready() -> void:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		_rng.seed = 40771
+		for _i in range(28):
+			_embers.append({
+				"x": _rng.randf_range(10.0, 350.0),
+				"y": _rng.randf_range(0.0, 640.0),
+				"vy": _rng.randf_range(14.0, 36.0),
+				"sway": _rng.randf_range(6.0, 18.0),
+				"phase": _rng.randf_range(0.0, TAU),
+				"radius": _rng.randf_range(1.1, 2.5),
+				"warm": _rng.randf() > 0.25,
+			})
+
+	func _process(delta: float) -> void:
+		if not visible:
+			return
+		var dt := clampf(delta, 0.0, 0.05)
+		_t += dt
+		for e in _embers:
+			e["y"] = float(e["y"]) - float(e["vy"]) * dt
+			if float(e["y"]) < -12.0:
+				e["y"] = 652.0
+				e["x"] = _rng.randf_range(14.0, 346.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x if size.x > 1.0 else 360.0
+		var h := size.y if size.y > 1.0 else 640.0
+		# Smooth layered obsidian atmosphere (zero horizontal seam lines)
+		draw_rect(Rect2(0, 0, w, h), UITheme.BG_DEEP)
+		for g_idx in range(5):
+			var r_top := 110.0 + float(g_idx) * 58.0
+			draw_circle(Vector2(w * 0.5, 118.0), r_top, Color(0.11, 0.08, 0.19, 0.055 - float(g_idx) * 0.009))
+			var r_bot := 95.0 + float(g_idx) * 56.0
+			draw_circle(Vector2(w * 0.5, h + 30.0), r_bot, Color(0.32, 0.10, 0.05, 0.065 - float(g_idx) * 0.011))
+
+		# Subtle concentric glow halos behind title crest
+		var crest_c := Vector2(w * 0.5, 214.0)
+		var pulse := 0.5 + 0.5 * sin(_t * 1.9)
+		for i in range(4):
+			var r := 48.0 + float(i) * 34.0 + pulse * 4.0
+			var a := 0.075 - float(i) * 0.016
+			draw_circle(crest_c, r, Color(0.92, 0.58, 0.20, maxf(a, 0.01)))
+
+		# Crisp arcane diamond crest behind logo
+		var d_outer := 74.0
+		var d_inner := 56.0
+		var pts_outer := PackedVector2Array([
+			crest_c + Vector2(0, -d_outer),
+			crest_c + Vector2(d_outer * 0.78, 0),
+			crest_c + Vector2(0, d_outer),
+			crest_c + Vector2(-d_outer * 0.78, 0),
+			crest_c + Vector2(0, -d_outer),
+		])
+		var pts_inner := PackedVector2Array([
+			crest_c + Vector2(0, -d_inner),
+			crest_c + Vector2(d_inner * 0.78, 0),
+			crest_c + Vector2(0, d_inner),
+			crest_c + Vector2(-d_inner * 0.78, 0),
+			crest_c + Vector2(0, -d_inner),
+		])
+		draw_polyline(pts_outer, Color(0.91, 0.74, 0.33, 0.16 + pulse * 0.06), 1.2, true)
+		draw_polyline(pts_inner, Color(0.91, 0.36, 0.17, 0.14 + pulse * 0.05), 1.0, true)
+
+		# Subtle ricochet trajectory hairline accent
+		draw_line(
+			Vector2(28.0, 290.0),
+			crest_c + Vector2(-24.0, -34.0),
+			Color(0.33, 0.84, 0.95, 0.08),
+			1.0,
+			true
+		)
+		draw_line(
+			crest_c + Vector2(-24.0, -34.0),
+			Vector2(w - 28.0, 152.0),
+			Color(0.91, 0.74, 0.33, 0.10),
+			1.0,
+			true
+		)
+
+		# Rising ambient embers
+		for e in _embers:
+			var y: float = float(e["y"])
+			var x: float = float(e["x"]) + sin(_t * 1.4 + float(e["phase"])) * float(e["sway"])
+			var alpha: float = clampf(sin(clampf(y / h, 0.0, 1.0) * PI) * (0.45 + 0.35 * sin(_t * 3.5 + float(e["phase"]))), 0.04, 0.85)
+			var col: Color = Color(1.0, 0.62, 0.24, alpha) if bool(e["warm"]) else Color(0.98, 0.84, 0.44, alpha)
+			var rad: float = float(e["radius"])
+			draw_circle(Vector2(x, y), rad * 2.2, Color(col.r, col.g, col.b, alpha * 0.22))
+			draw_circle(Vector2(x, y), rad, col)
+
+
 func _ready() -> void:
-	layer = 35
+	layer = 36
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_selected_hero_id = MetaManager.selected_hero_id
-	if _selected_hero_id != "kip" and _selected_hero_id != "bramble":
-		_selected_hero_id = "kip"
 	_build_ui()
-	_refresh_selection()
+	refresh_meta_display()
 
 
 func show_title() -> void:
-	_selected_hero_id = MetaManager.selected_hero_id
-	if _selected_hero_id != "kip" and _selected_hero_id != "bramble":
-		_selected_hero_id = "kip"
-	_refresh_meta()
-	_refresh_selection()
+	refresh_meta_display()
 	visible = true
+	if _content_vbox != null:
+		_content_vbox.modulate.a = 0.0
+		var tw := create_tween()
+		tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+		tw.tween_property(_content_vbox, "modulate:a", 1.0, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func hide_title() -> void:
 	visible = false
 
 
+func refresh_meta_display() -> void:
+	var has_prog := MetaManager.has_any_progress()
+	if _play_btn != null:
+		_play_btn.text = "CONTINUE" if has_prog else "START GAME"
+	if _reset_btn != null:
+		_reset_btn.visible = has_prog
+	if _progress_pill != null and _progress_lbl != null:
+		if MetaManager.best_wave > 0 or MetaManager.total_runs > 0:
+			_progress_pill.visible = true
+			_progress_lbl.text = "Best Floor F%d  •  %d %s" % [
+				MetaManager.best_wave,
+				MetaManager.total_runs,
+				"Run" if MetaManager.total_runs == 1 else "Runs",
+			]
+		else:
+			_progress_pill.visible = false
+
+
 func _process(delta: float) -> void:
-	if not visible or _launch_btn == null:
+	if not visible or _play_btn == null:
 		return
-	_pulse_time += delta
-	var s := 1.0 + sin(_pulse_time * 4.2) * 0.018
-	_launch_btn.scale = Vector2(s, s)
+	_pulse_time += clampf(delta, 0.0, 0.05)
+	if not bool(_play_btn.get_meta("_spring_hover", false)):
+		var s := 1.0 + sin(_pulse_time * 3.0) * 0.012
+		_play_btn.pivot_offset = _play_btn.size * 0.5
+		_play_btn.scale = Vector2(s, s)
 
 
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.055, 0.048, 0.060, 0.95)
-	bg.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(bg)
+	_root = Control.new()
+	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	add_child(_root)
 
-	# Stylized Title Banner (y = 8..96)
-	var banner := PanelContainer.new()
-	banner.position = Vector2(12, 8)
-	banner.size = Vector2(336, 88)
-	UITheme.apply_panel_style(banner, "gold", 10, 6)
-	bg.add_child(banner)
+	_ember_bg = _EmberBackdrop.new()
+	_ember_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(_ember_bg)
 
-	var b_vbox := VBoxContainer.new()
-	b_vbox.add_theme_constant_override("separation", 1)
-	banner.add_child(b_vbox)
+	_content_vbox = VBoxContainer.new()
+	_content_vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_content_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	_content_vbox.add_theme_constant_override("separation", 0)
+	_content_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_content_vbox)
 
-	var title := Label.new()
-	title.text = "Ricochet Zero"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_display_label(title, 36, Color(0.98, 0.80, 0.36))
-	b_vbox.add_child(title)
+	# Upper visual spacer
+	var top_sp := Control.new()
+	top_sp.custom_minimum_size = Vector2(0, 146)
+	top_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content_vbox.add_child(top_sp)
 
-	var subtitle := Label.new()
-	subtitle.text = "ENDLESS CRYPT RICOCHET ROGUELITE"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_pixel_label(subtitle, 8, Color(0.90, 0.44, 0.24), false)
-	b_vbox.add_child(subtitle)
+	# Bold Pixelated Arcade Title Lockup (no tagline clutter)
+	var title_box := VBoxContainer.new()
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_box.add_theme_constant_override("separation", 6)
+	title_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content_vbox.add_child(title_box)
 
-	_meta_lbl = Label.new()
-	_meta_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_body_label(_meta_lbl, 11, Color(0.86, 0.82, 0.74))
-	b_vbox.add_child(_meta_lbl)
+	var title_top := Label.new()
+	title_top.text = "RICOCHET"
+	title_top.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_arcade_logo_label(title_top, 28, UITheme.GOLD_BRIGHT)
+	title_box.add_child(title_top)
 
-	# Hero Selector Section label (y = 99..115)
-	var pick_lbl := Label.new()
-	pick_lbl.text = "CHOOSE YOUR DELVER"
-	pick_lbl.position = Vector2(12, 99)
-	pick_lbl.size = Vector2(336, 16)
-	pick_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_pixel_label(pick_lbl, 9, Color(0.84, 0.78, 0.70), true)
-	bg.add_child(pick_lbl)
+	var zero_row := HBoxContainer.new()
+	zero_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	zero_row.add_theme_constant_override("separation", 10)
+	zero_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_box.add_child(zero_row)
 
-	# Hero Cards (y = 117..395 — taller so 11px PixelifySans bios fit with zero crowding)
-	var heroes_row := HBoxContainer.new()
-	heroes_row.position = Vector2(12, 117)
-	heroes_row.size = Vector2(336, 278)
-	heroes_row.add_theme_constant_override("separation", 10)
-	bg.add_child(heroes_row)
+	var wing_l := ColorRect.new()
+	wing_l.custom_minimum_size = Vector2(44, 2)
+	wing_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	wing_l.color = Color(UITheme.GOLD.r, UITheme.GOLD.g, UITheme.GOLD.b, 0.72)
+	wing_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	zero_row.add_child(wing_l)
 
-	for hero_id in ["kip", "bramble"]:
-		var hero_data := DataRegistry.get_hero(hero_id)
-		heroes_row.add_child(_build_hero_card(hero_data))
+	var title_bot := Label.new()
+	title_bot.text = "ZERO"
+	title_bot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_arcade_logo_label(title_bot, 22, UITheme.EMBER_BRIGHT)
+	zero_row.add_child(title_bot)
 
-	# Controls Card (y = 401..510)
-	var ctrl_panel := PanelContainer.new()
-	ctrl_panel.position = Vector2(12, 401)
-	ctrl_panel.size = Vector2(336, 109)
-	UITheme.apply_panel_style(ctrl_panel, "stone", 10, 8)
-	bg.add_child(ctrl_panel)
+	var wing_r := ColorRect.new()
+	wing_r.custom_minimum_size = Vector2(44, 2)
+	wing_r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	wing_r.color = Color(UITheme.GOLD.r, UITheme.GOLD.g, UITheme.GOLD.b, 0.72)
+	wing_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	zero_row.add_child(wing_r)
 
-	var c_vbox := VBoxContainer.new()
-	c_vbox.add_theme_constant_override("separation", 3)
-	ctrl_panel.add_child(c_vbox)
+	# Optional progress pill
+	var pill_wrap := CenterContainer.new()
+	pill_wrap.custom_minimum_size = Vector2(0, 40)
+	pill_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_box.add_child(pill_wrap)
 
-	var c_hdr := Label.new()
-	c_hdr.text = "COMBAT CONTROLS (360° DASH)"
-	c_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_pixel_label(c_hdr, 8, Color(0.96, 0.74, 0.30), true)
-	c_vbox.add_child(c_hdr)
+	_progress_pill = PanelContainer.new()
+	UITheme.apply_surface_style(_progress_pill, "pill", 5, 12, 4, UITheme.GOLD)
+	_progress_pill.visible = false
+	pill_wrap.add_child(_progress_pill)
 
-	var lines := [
-		"• Drag: 360° Slow-Mo Dash",
-		"• Tap Mid-Dash / RMB / Space: Brake & Fire",
-		"• Vael: 1 Ricochet Beam | Torin: 2 Recoil Shells",
-	]
-	for ln in lines:
-		var l := Label.new()
-		l.text = ln
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		UITheme.apply_body_label(l, 11, Color(0.88, 0.84, 0.78))
-		c_vbox.add_child(l)
+	_progress_lbl = Label.new()
+	UITheme.apply_arcade_sub_label(_progress_lbl, 12, UITheme.TEXT_PRIMARY)
+	_progress_pill.add_child(_progress_lbl)
 
-	# Crypt Sanctuary 4x4 Merge Builder button (y = 517..563)
-	_forge_btn = Button.new()
-	_forge_btn.position = Vector2(18, 517)
-	_forge_btn.size = Vector2(324, 46)
-	_forge_btn.text = "CRYPT SANCTUARY"
-	UITheme.apply_button_style(_forge_btn, "iron", Color(0.86, 0.82, 0.76), 9)
-	_forge_btn.pressed.connect(func() -> void:
+	# Middle breathing room
+	var mid_sp := Control.new()
+	mid_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content_vbox.add_child(mid_sp)
+
+	# Clean Vertical Menu Stack
+	var menu_center := CenterContainer.new()
+	menu_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content_vbox.add_child(menu_center)
+
+	var menu_vbox := VBoxContainer.new()
+	menu_vbox.custom_minimum_size = Vector2(246, 0)
+	menu_vbox.add_theme_constant_override("separation", 11)
+	menu_center.add_child(menu_vbox)
+
+	_play_btn = Button.new()
+	_play_btn.text = "START GAME"
+	_play_btn.custom_minimum_size = Vector2(246, 48)
+	UITheme.apply_button_style(_play_btn, "ember", Color(1.0, 0.97, 0.92), 14, 10)
+	_play_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
-		forge_requested.emit()
+		play_requested.emit()
 	)
-	bg.add_child(_forge_btn)
+	menu_vbox.add_child(_play_btn)
 
-	# Big DESCEND INTO THE CRYPT button (y = 570..626)
-	_launch_btn = Button.new()
-	_launch_btn.position = Vector2(18, 570)
-	_launch_btn.size = Vector2(324, 56)
-	_launch_btn.pivot_offset = Vector2(162, 28)
-	_launch_btn.text = "DESCEND INTO THE CRYPT"
-	UITheme.apply_button_style(_launch_btn, "ember", Color(1.0, 0.96, 0.86), 11)
-	_launch_btn.pressed.connect(func() -> void:
+	_settings_btn = Button.new()
+	_settings_btn.text = "SETTINGS"
+	_settings_btn.custom_minimum_size = Vector2(246, 42)
+	UITheme.apply_button_style(_settings_btn, "iron", UITheme.TEXT_PRIMARY, 12, 10)
+	_settings_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
-		MetaManager.selected_hero_id = _selected_hero_id
-		MetaManager.save_data()
-		visible = false
-		launch_requested.emit(_selected_hero_id)
+		settings_requested.emit()
 	)
-	bg.add_child(_launch_btn)
-	_refresh_meta()
+	menu_vbox.add_child(_settings_btn)
 
-
-func _build_hero_card(hero: CharacterData) -> Control:
-	var btn := Button.new()
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.custom_minimum_size = Vector2(162, 278)
-	btn.focus_mode = Control.FOCUS_NONE
-	btn.text = ""
-	_hero_buttons[hero.id] = btn
-
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 9)
-	margin.add_theme_constant_override("margin_right", 9)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_bottom", 8)
-	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(margin)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 2)
-	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_child(vbox)
-
-	# Selected status pill
-	var sel_lbl := Label.new()
-	sel_lbl.text = "[ SELECTED ]"
-	sel_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_pixel_label(sel_lbl, 8, Color(0.98, 0.78, 0.32), true)
-	sel_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(sel_lbl)
-	_hero_badges[hero.id] = sel_lbl
-
-	# Animated Pixel-Art Portrait Stage
-	var stage := Panel.new()
-	stage.custom_minimum_size = Vector2(62, 56)
-	stage.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stage.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	var st_sb := StyleBoxFlat.new()
-	st_sb.bg_color = Color(0.06, 0.055, 0.08, 0.96)
-	st_sb.border_width_left = 2
-	st_sb.border_width_right = 2
-	st_sb.border_width_top = 2
-	st_sb.border_width_bottom = 2
-	st_sb.border_color = hero.accent_color
-	stage.add_theme_stylebox_override("panel", st_sb)
-	vbox.add_child(stage)
-
-	var anim := AnimatedSprite2D.new()
-	anim.position = Vector2(31, 30)
-	anim.scale = Vector2(1.65, 1.65)
-	anim.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	var frames := _load_hero_frames_safe(hero.id)
-	if frames != null:
-		anim.sprite_frames = frames
-		if frames.has_animation("idle_focus"):
-			anim.play("idle_focus")
-	stage.add_child(anim)
-
-	var name_lbl := Label.new()
-	name_lbl.text = hero.display_name
-	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_display_label(name_lbl, 24, hero.accent_color)
-	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(name_lbl)
-
-	var role_lbl := Label.new()
-	role_lbl.text = hero.title
-	role_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	role_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UITheme.apply_body_label(role_lbl, 11, Color(0.96, 0.88, 0.56))
-	role_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(role_lbl)
-
-	var weap_lbl := Label.new()
-	weap_lbl.text = hero.weapon_name
-	weap_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	weap_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UITheme.apply_body_label(weap_lbl, 11, Color(0.62, 0.94, 1.0))
-	weap_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(weap_lbl)
-
-	var tag_lbl := Label.new()
-	tag_lbl.text = hero.physics_tag
-	tag_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tag_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UITheme.apply_body_label(tag_lbl, 11, Color(1.0, 0.80, 0.42))
-	tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(tag_lbl)
-
-	var bio_lbl := Label.new()
-	bio_lbl.text = hero.passive_desc
-	bio_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	bio_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UITheme.apply_body_label(bio_lbl, 11, Color(0.82, 0.86, 0.94))
-	bio_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(bio_lbl)
-
-	btn.pressed.connect(func() -> void:
+	_reset_btn = Button.new()
+	_reset_btn.text = "RESET SAVE"
+	_reset_btn.custom_minimum_size = Vector2(246, 36)
+	UITheme.apply_button_style(_reset_btn, "ghost", Color(0.92, 0.56, 0.58), 11, 10)
+	_reset_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
-		_selected_hero_id = hero.id
-		MetaManager.selected_hero_id = hero.id
-		_refresh_selection()
+		reset_save_requested.emit()
 	)
-	return btn
+	menu_vbox.add_child(_reset_btn)
 
-
-func _refresh_selection() -> void:
-	for hid in _hero_buttons.keys():
-		var btn: Button = _hero_buttons[hid]
-		var badge: Label = _hero_badges[hid]
-		var selected := (str(hid) == _selected_hero_id)
-
-		if selected:
-			UITheme.apply_panel_button_style(btn, "gold", Color.WHITE, Color(1.12, 1.10, 1.06, 1.0))
-		else:
-			UITheme.apply_panel_button_style(btn, "stone", Color(0.86, 0.84, 0.88, 0.96), Color(1.08, 1.06, 1.08, 1.0))
-
-		badge.text = "[ SELECTED ]" if selected else "TAP TO SELECT"
-		UITheme.apply_pixel_label(badge, 8, Color(0.98, 0.78, 0.32) if selected else Color(0.60, 0.56, 0.54), selected)
-
-
-func refresh_meta_display() -> void:
-	_refresh_meta()
-
-
-func _refresh_meta() -> void:
-	if _meta_lbl != null:
-		_meta_lbl.text = "Shards: %d  |  BP: %d  |  Best: F%d" % [
-			MetaManager.relic_shards,
-			MetaManager.blueprints,
-			MetaManager.best_wave,
-		]
-	if _forge_btn != null:
-		if MetaManager.has_any_mergeable_pair():
-			_forge_btn.text = "CRYPT SANCTUARY - MERGE READY!"
-			UITheme.apply_button_style(_forge_btn, "gold", Color(1.0, 0.96, 0.84), 9)
-		elif MetaManager.can_afford_any_action():
-			_forge_btn.text = "CRYPT SANCTUARY - BUILD (%d SHD)" % MetaManager.relic_shards
-			UITheme.apply_button_style(_forge_btn, "gold", Color(1.0, 0.96, 0.84), 9)
-		else:
-			_forge_btn.text = "CRYPT SANCTUARY (%d SHD | %d BP)" % [MetaManager.relic_shards, MetaManager.blueprints]
-			UITheme.apply_button_style(_forge_btn, "iron", Color(0.86, 0.82, 0.76), 9)
-
-
-func _make_teaser_chip(text: String, accent: Color) -> Control:
-	var p := PanelContainer.new()
-	UITheme.apply_panel_style(p, "stone", 6, 3)
-	var l := Label.new()
-	l.text = text
-	UITheme.apply_pixel_label(l, 8, accent.lightened(0.2), false)
-	p.add_child(l)
-	return p
-
-
-func _load_hero_frames_safe(hero_id: String) -> SpriteFrames:
-	return SpriteLibrary.get_hero_frames(hero_id)
+	# Bottom breathing room
+	var bot_sp := Control.new()
+	bot_sp.custom_minimum_size = Vector2(0, 62)
+	bot_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content_vbox.add_child(bot_sp)

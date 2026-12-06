@@ -1,7 +1,7 @@
 class_name Sector1Dungeon
 extends Node2D
 
-const ARENA_RECT := Rect2(16.0, 44.0, 328.0, 580.0)
+const ARENA_RECT := Rect2(16.0, 44.0, 328.0, 560.0)
 const CHAMFER_SIZE := 34.0
 const WALL_THICKNESS := 48.0
 const SPRITE_LIBRARY_PATH := "res://src/resources/sprite_library.gd"

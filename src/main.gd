@@ -2,11 +2,13 @@ extends Node2D
 
 ## Root gameplay orchestrator for Ricochet Zero.
 ## Wires Camera2D, Sector1Dungeon, Entities, Player, WaveSpawner, TraitEngine,
-## FocusVignetteLayer, and all UI overlays through the full run lifecycle.
+## FocusVignetteLayer, Front Page (TitleOverlay), Connected Tabbed Hub (HubOverlay),
+## SettingsOverlay, CombatHUD, DraftOverlay, and RunSummaryOverlay.
 
 const PLAYER_START_POS := Vector2(180.0, 490.0)
 const FOCUS_FADE_SPEED := 12.5 # ~80ms smooth fade-in / fade-out
-const SANCTUARY_OVERLAY_SCRIPT := preload("res://src/ui/sanctuary_overlay.gd")
+const HUB_OVERLAY_SCRIPT := preload("res://src/ui/hub_overlay.gd")
+const SETTINGS_OVERLAY_SCRIPT := preload("res://src/ui/settings_overlay.gd")
 
 @onready var camera: Camera2D = $Camera2D
 @onready var arena: Node2D = $Sector1Dungeon
@@ -21,19 +23,22 @@ const SANCTUARY_OVERLAY_SCRIPT := preload("res://src/ui/sanctuary_overlay.gd")
 @onready var run_summary_overlay: RunSummaryOverlay = $RunSummaryOverlay
 @onready var debug_panel: PlaytestDebugPanel = $PlaytestDebugPanel
 
+var _hub_overlay: HubOverlay = null
+var _settings_overlay: SettingsOverlay = null
+
 var _on_title: bool = true
+var _on_hub: bool = false
 var _is_paused_manual: bool = false
 var _is_summary_open: bool = false
 var _vignette_intensity: float = 0.0
 var _last_ticks_usec: int = 0
-var _sanctuary_overlay: CanvasLayer = null
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_last_ticks_usec = Time.get_ticks_usec()
 
-	# Explicitly keep all gameplay nodes PAUSABLE so get_tree().paused truly freezes combat
+	# Keep all gameplay nodes PAUSABLE so get_tree().paused truly freezes combat
 	for gameplay_node in [arena, entities, player, wave_spawner, trait_engine]:
 		if gameplay_node != null:
 			gameplay_node.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -59,35 +64,45 @@ func _ready() -> void:
 		if not player.is_connected("brake_fired", _on_player_brake_fired):
 			player.connect("brake_fired", _on_player_brake_fired)
 
-	# 5. Wire UI Overlay Signals & Crypt Sanctuary 4x4 Merge Builder
-	_sanctuary_overlay = SANCTUARY_OVERLAY_SCRIPT.new()
-	_sanctuary_overlay.name = "SanctuaryOverlay"
-	add_child(_sanctuary_overlay)
-	_sanctuary_overlay.connect("sanctuary_closed", _on_sanctuary_closed)
-	_sanctuary_overlay.connect("sanctuary_updated", _on_sanctuary_updated)
+	# 5. Mount Connected Tabbed Hub (Layer 34) & Minimalist Settings Modal (Layer 38)
+	_hub_overlay = HUB_OVERLAY_SCRIPT.new()
+	_hub_overlay.name = "HubOverlay"
+	add_child(_hub_overlay)
+	_hub_overlay.launch_requested.connect(_start_new_run)
+	_hub_overlay.back_to_title_requested.connect(_return_to_title)
+	_hub_overlay.settings_requested.connect(_open_settings)
+	_hub_overlay.sanctuary_updated.connect(_on_sanctuary_updated)
 
-	title_overlay.launch_requested.connect(_start_new_run)
-	title_overlay.forge_requested.connect(_open_sanctuary)
+	_settings_overlay = SETTINGS_OVERLAY_SCRIPT.new()
+	_settings_overlay.name = "SettingsOverlay"
+	add_child(_settings_overlay)
+
+	# 6. Wire Front Page, Combat HUD, Draft, and Run Summary
+	title_overlay.play_requested.connect(func() -> void: _open_hub(0))
+	title_overlay.settings_requested.connect(_open_settings)
+	title_overlay.reset_save_requested.connect(_request_reset_save)
+
 	combat_hud.pause_toggled.connect(_toggle_pause)
+	combat_hud.settings_requested.connect(_open_settings)
 	combat_hud.debug_toggle_requested.connect(func() -> void: debug_panel.toggle_panel())
 	combat_hud.restart_requested.connect(func() -> void: _start_new_run(RunManager.current_hero_id))
-	combat_hud.return_to_title_requested.connect(_return_to_title)
+	combat_hud.return_to_title_requested.connect(func() -> void: _open_hub(0))
 
 	draft_overlay.draft_opened.connect(_sync_pause_state)
 	draft_overlay.draft_closed.connect(_on_draft_closed)
 
 	run_summary_overlay.descend_deeper_requested.connect(_descend_deeper)
-	run_summary_overlay.forge_requested.connect(_open_sanctuary)
+	run_summary_overlay.forge_requested.connect(func() -> void: _open_hub(1))
 	run_summary_overlay.play_again_requested.connect(func() -> void: _start_new_run(RunManager.current_hero_id))
-	run_summary_overlay.change_hero_requested.connect(_return_to_title)
+	run_summary_overlay.change_hero_requested.connect(func() -> void: _open_hub(0))
 
-	# 6. Wire RunManager Lifecycle & Debug Commands
+	# 7. Wire RunManager Lifecycle & Debug Commands
 	if not RunManager.run_ended.is_connected(_on_run_ended):
 		RunManager.run_ended.connect(_on_run_ended)
 	if not RunManager.debug_command.is_connected(_on_debug_command):
 		RunManager.debug_command.connect(_on_debug_command)
 
-	# 7. Boot cleanly onto Title Screen
+	# 8. Boot cleanly onto Front Page
 	_return_to_title()
 
 
@@ -110,32 +125,44 @@ func _process(_delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause"):
-		if not _on_title and not _is_summary_open and not draft_overlay.is_draft_open():
+		if _settings_overlay != null and _settings_overlay.close_if_open():
+			get_viewport().set_input_as_handled()
+			return
+		if not _on_title and not _on_hub and not _is_summary_open and not draft_overlay.is_draft_open():
 			_toggle_pause()
 			get_viewport().set_input_as_handled()
 
 
 func _toggle_pause() -> void:
-	if _on_title or _is_summary_open or draft_overlay.is_draft_open():
+	if _on_title or _on_hub or _is_summary_open or draft_overlay.is_draft_open():
 		return
 	_is_paused_manual = not _is_paused_manual
 	_sync_pause_state()
 
 
-func _open_sanctuary() -> void:
-	if _sanctuary_overlay != null and _sanctuary_overlay.has_method("open_sanctuary"):
-		_sanctuary_overlay.call("open_sanctuary")
+func _open_settings() -> void:
+	if _settings_overlay != null:
+		_settings_overlay.open_settings()
+
+
+func _request_reset_save() -> void:
+	if _settings_overlay != null:
+		_settings_overlay.open_confirm_reset(_on_reset_save_confirmed)
+
+
+func _on_reset_save_confirmed() -> void:
+	MetaManager.reset_all_progress()
+	if title_overlay != null:
+		title_overlay.refresh_meta_display()
+	if _hub_overlay != null:
+		_hub_overlay.refresh_all()
 
 
 func _on_sanctuary_updated() -> void:
 	if title_overlay != null and title_overlay.has_method("refresh_meta_display"):
-		title_overlay.call("refresh_meta_display")
+		title_overlay.refresh_meta_display()
 	if run_summary_overlay != null and run_summary_overlay.has_method("refresh_shard_display"):
-		run_summary_overlay.call("refresh_shard_display")
-
-
-func _on_sanctuary_closed() -> void:
-	_on_sanctuary_updated()
+		run_summary_overlay.refresh_shard_display()
 
 
 func _on_draft_closed() -> void:
@@ -146,7 +173,7 @@ func _on_draft_closed() -> void:
 
 func _sync_pause_state() -> void:
 	var draft_open := draft_overlay != null and draft_overlay.is_draft_open()
-	var should_pause := _on_title or _is_paused_manual or _is_summary_open or draft_open
+	var should_pause := _on_title or _on_hub or _is_paused_manual or _is_summary_open or draft_open
 	get_tree().paused = should_pause
 
 	if should_pause:
@@ -156,12 +183,13 @@ func _sync_pause_state() -> void:
 			player.call("cancel_aim_for_pause")
 
 	if combat_hud != null:
-		var show_pause_modal := _is_paused_manual and not _on_title and not _is_summary_open and not draft_open
+		var show_pause_modal := _is_paused_manual and not _on_title and not _on_hub and not _is_summary_open and not draft_open
 		combat_hud.set_pause_menu_visible(show_pause_modal)
 
 
 func _return_to_title() -> void:
 	_on_title = true
+	_on_hub = false
 	_is_paused_manual = false
 	_is_summary_open = false
 	RunManager.is_run_active = false
@@ -171,6 +199,8 @@ func _return_to_title() -> void:
 	run_summary_overlay.visible = false
 	combat_hud.set_hud_visible(false)
 	combat_hud.set_pause_menu_visible(false)
+	if _hub_overlay != null:
+		_hub_overlay.close_hub()
 
 	if is_instance_valid(player):
 		player.global_position = PLAYER_START_POS
@@ -180,12 +210,38 @@ func _return_to_title() -> void:
 	_sync_pause_state()
 
 
+func _open_hub(initial_tab: int = 0) -> void:
+	_on_title = false
+	_on_hub = true
+	_is_paused_manual = false
+	_is_summary_open = false
+	RunManager.is_run_active = false
+
+	_clear_arena_entities()
+	draft_overlay.clear_queue()
+	title_overlay.hide_title()
+	run_summary_overlay.visible = false
+	combat_hud.set_hud_visible(false)
+	combat_hud.set_pause_menu_visible(false)
+
+	if is_instance_valid(player):
+		player.global_position = PLAYER_START_POS
+		player.visible = false
+
+	if _hub_overlay != null:
+		_hub_overlay.open_hub(initial_tab)
+	_sync_pause_state()
+
+
 func _start_new_run(hero_id: String) -> void:
 	_on_title = false
+	_on_hub = false
 	_is_paused_manual = false
 	_is_summary_open = false
 
 	title_overlay.hide_title()
+	if _hub_overlay != null:
+		_hub_overlay.close_hub()
 	run_summary_overlay.visible = false
 	draft_overlay.clear_queue()
 
@@ -219,7 +275,6 @@ func _descend_deeper() -> void:
 	_is_paused_manual = false
 	run_summary_overlay.visible = false
 
-	# Clear stray enemy bullets & temp bumpers before Wave 11 Abyss begins
 	if arena != null:
 		if arena.has_method("clear_temp_bumpers"):
 			arena.clear_temp_bumpers()

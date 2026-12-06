@@ -9,6 +9,7 @@ var _next_player_idx: int = 0
 var _streams: Dictionary = {}
 
 var _sfx_bus_idx: int = -1
+var _sfx_volume_linear: float = 1.0
 var _lowpass_effect: AudioEffectLowPassFilter = null
 var _current_cutoff: float = 20000.0
 var _target_cutoff: float = 20000.0
@@ -57,6 +58,22 @@ func _process(_delta: float) -> void:
 
 func set_focus_muffle(active: bool) -> void:
 	_target_cutoff = 900.0 if active else 20000.0
+
+
+func set_sfx_volume(linear: float) -> void:
+	_sfx_volume_linear = clampf(linear, 0.0, 1.0)
+	var bus_idx := _sfx_bus_idx if _sfx_bus_idx >= 0 else 0
+	if bus_idx < 0 or bus_idx >= AudioServer.bus_count:
+		return
+	if _sfx_volume_linear <= 0.001:
+		AudioServer.set_bus_mute(bus_idx, true)
+	else:
+		AudioServer.set_bus_mute(bus_idx, false)
+		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(_sfx_volume_linear))
+
+
+func get_sfx_volume() -> float:
+	return _sfx_volume_linear
 
 
 func _play_stream(key: String, volume_db: float = -4.0, pitch_scale: float = 1.0) -> void:

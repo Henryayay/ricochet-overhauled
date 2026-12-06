@@ -5,6 +5,7 @@ const SHOCKWAVE_RING_PATH := "res://src/entities/player/weapons/shockwave_ring.g
 
 var camera: Camera2D = null
 var base_time_scale: float = 1.0
+var screen_shake_enabled: bool = true
 
 var _is_hitstop_active: bool = false
 var _hitstop_end_msec: int = 0
@@ -64,7 +65,18 @@ func trigger_hitstop(real_sec: float) -> void:
 	Engine.time_scale = 0.02
 
 
+func set_screen_shake_enabled(enabled: bool) -> void:
+	screen_shake_enabled = enabled
+	if not screen_shake_enabled:
+		_trauma = 0.0
+		_shake_kick = Vector2.ZERO
+		if is_instance_valid(camera):
+			camera.offset = Vector2.ZERO
+
+
 func add_camera_shake(trauma: float, dir: Vector2 = Vector2.ZERO) -> void:
+	if not screen_shake_enabled:
+		return
 	_trauma = clampf(_trauma + trauma, 0.0, 1.0)
 	if dir.length_squared() > 0.001:
 		_shake_kick += dir.normalized() * clampf(trauma * 8.0, 1.5, 6.0)

@@ -742,3 +742,144 @@ static func get_all_enemies() -> Array[EnemyData]:
 static func get_sector(id: String = "sector_1") -> SectorData:
 	_ensure_initialized()
 	return _sectors.get(id, _sectors["sector_1"])
+
+
+# ------------------------------------------------------------------------------
+# Concise UI Copy Helpers (1-line "how it works" + at most 1 key highlight)
+# ------------------------------------------------------------------------------
+
+static func get_hero_summary(hero_id: String) -> Dictionary:
+	_ensure_initialized()
+	match hero_id:
+		"bramble":
+			return {
+				"subtitle": "Cinder Blunderbuss • Heavy Recoil",
+				"how": "Fires twin flak shells that blast you backward.",
+				"chips": ["6 HP", "Recoil Blast", "2 Shells"],
+			}
+		_:
+			return {
+				"subtitle": "Runed Rail-Lance • Piercing Ricochet",
+				"how": "Stops dead mid-dash to thread piercing bank beams.",
+				"chips": ["5 HP", "Dead Stop", "1 Beam"],
+			}
+
+
+static func get_trait_concise(trait_id: String, level: int = 1) -> Dictionary:
+	_ensure_initialized()
+	var lv := clampi(level, 1, 3)
+	match trait_id:
+		# 8 Active Runes
+		"crimson_fang":
+			return {
+				"how": "Hits inflict stacking Bleed; moving enemies bleed faster.",
+				"highlight": "%d Bleed / hit" % lv,
+			}
+		"ember_brand":
+			return {
+				"how": "Ignites enemies; slaying burning foes triggers a tight blast.",
+				"highlight": ["Burn + Splash", "+40% Burn", "+80% Spread"][lv - 1],
+			}
+		"rime_shard":
+			return {
+				"how": "Chills and slows foes, making them take extra damage.",
+				"highlight": ["+20% Brittle", "+28% Brittle", "+35% Brittle"][lv - 1],
+			}
+		"storm_conduit":
+			return {
+				"how": "Hits and wall bounces arc chain lightning to nearby foes.",
+				"highlight": "%d Arc %s" % [lv, "Target" if lv == 1 else "Targets"],
+			}
+		"phantom_echo":
+			return {
+				"how": "Fires a delayed echo strike along your last shot path.",
+				"highlight": ["38% Power", "50% +1 Bounce", "65% +Statuses"][lv - 1],
+			}
+		"void_tether":
+			return {
+				"how": "Hits and bounces pull nearby foes into clean bank lines.",
+				"highlight": ["32px Pull", "40px Pull", "48px Pull"][lv - 1],
+			}
+		"vampiric_rune":
+			return {
+				"how": "Bleed and Crit kills charge a Blood Surge that heals you.",
+				"highlight": "+1 HP / Surge",
+			}
+		"executioner_brand":
+			return {
+				"how": "Marks targets for extra damage and executes low-HP foes.",
+				"highlight": ["Execute <15%", "Execute <20%", "Execute <24%"][lv - 1],
+			}
+		# 8 Tactical Passives
+		"ricochet_mastery":
+			return {
+				"how": "Boosts charged shot damage and preserves bounce speed.",
+				"highlight": ["+12% / Tier", "+24% / Tier", "+38% / Tier"][lv - 1],
+			}
+		"deadeye_scope":
+			return {
+				"how": "Increases Bank-Shot critical strike chance and power.",
+				"highlight": ["+8% Crit", "+16% Crit", "+24% Crit"][lv - 1],
+			}
+		"parry_guard":
+			return {
+				"how": "Timed Brake reflects nearby enemy bullets back as bolts.",
+				"highlight": ["2.5s CD", "2.0s CD", "1.5s CD"][lv - 1],
+			}
+		"blood_chalice":
+			return {
+				"how": "Restores health automatically after slaying enemies.",
+				"highlight": ["+1 HP / 36 Kills", "+1 HP / 28 Kills", "+1 HP / 22 Kills"][lv - 1],
+			}
+		"iron_spurs":
+			return {
+				"how": "Dash rams shatter enemy shields and inflict Bleed.",
+				"highlight": ["+18% Ram DMG", "+36% Ram DMG", "+55% Ram DMG"][lv - 1],
+			}
+		"glass_fang":
+			return {
+				"how": "Boosts all weapon and ram damage at the cost of Max HP.",
+				"highlight": ["+18% DMG, -1 HP", "+32% All DMG", "+48% All DMG"][lv - 1],
+			}
+		"tempo_surge":
+			return {
+				"how": "Recharges Focus faster; grazing bullets adds Charge.",
+				"highlight": ["+25% Focus", "+50% Focus", "+75% Focus"][lv - 1],
+			}
+		"executioner_toll":
+			return {
+				"how": "Deals bonus damage to Elites & Bosses and drops more Shards.",
+				"highlight": ["+12% Boss DMG", "+24% Boss DMG", "+38% Boss DMG"][lv - 1],
+			}
+		_:
+			var td := get_trait(trait_id)
+			return {
+				"how": td.short_desc if td != null else "",
+				"highlight": "",
+			}
+
+
+static func get_fusion_concise(fusion_id: String) -> String:
+	_ensure_initialized()
+	match fusion_id:
+		"hemo_pyre":
+			return "Bleeding, burning foes erupt in blazing blood-fire blasts."
+		"glacial_storm":
+			return "Chain lightning overloads Brittle targets for +60% arc damage."
+		"astral_lance":
+			return "Echo strikes fire lightning lances arcing between hit foes."
+		"abyssal_maul":
+			return "Void pulls shred grouped foes with Bleed and +40% damage."
+		"frost_shatter":
+			return "Igniting chilled enemies triggers 2.6x thermal shatter spikes."
+		"reaper_oath":
+			return "Executions trigger instant Blood Surge heals and area bursts."
+		"eclipse_singularity":
+			return "Void core compresses bleeding, burning foes into a crimson nova."
+		"tempest_of_ruin":
+			return "Wall bounces fire twin aimed storm lances that shatter chilled foes."
+		"crimson_sovereign":
+			return "Unlocks Charge T4; procs fire 3 aimed piercing crimson daggers."
+		_:
+			var fr := get_fusion(fusion_id)
+			return fr.short_desc if fr != null else ""

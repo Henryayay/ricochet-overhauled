@@ -1,11 +1,14 @@
 class_name CombatHUD
 extends CanvasLayer
 
-## Top XP bar, dungeon stone header (HP hearts, Wave/Boss badge, Shards, Pause, [F1] Test),
-## crimson 9-slice Boss HP bar with 50% phase notch, bottom Trait/Fusion badges,
-## Wave 1 control hint, and stone 9-slice Pause modal.
+## Sleek HD Combat HUD & Pause Modal for Ricochet Zero (360x640 logical portrait, layer = 10).
+## - Minimal 3px top XP bar + 36px translucent header (Hearts/LV, Floor/Boss, Shards, Pause).
+## - Permanent [F1] button removed for clean combat framing (F1 hotkey remains active).
+## - Crimson translucent Boss HP bar + non-blocking floating Floor Modifier toast banner.
+## - Pause Modal featuring an inline Loadout Glance, Settings button, Restart Run, and Return to Hub.
 
 signal pause_toggled
+signal settings_requested
 signal debug_toggle_requested
 signal restart_requested
 signal return_to_title_requested
@@ -17,7 +20,6 @@ const VIEWPORT_H := 640.0
 
 var _root: Control
 var _xp_fill: ColorRect
-var _xp_ratio: float = 0.0
 var _xp_tween: Tween = null
 
 var _hearts_widget: HeartsBarWidget
@@ -26,7 +28,6 @@ var _wave_icon: WaveBadgeIcon
 var _level_label: Label
 var _shards_label: Label
 var _pause_btn: Button
-var _debug_btn: Button
 
 var _boss_container: PanelContainer
 var _boss_name_label: Label
@@ -47,6 +48,10 @@ var _floor_toast_event: Label
 var _floor_toast_tween: Tween = null
 
 var _pause_modal: ColorRect
+var _pause_card: PanelContainer
+var _pause_sub_lbl: Label
+var _pause_loadout_flow: HFlowContainer
+var _pause_empty_lbl: Label
 
 var _current_hp: int = 5
 var _max_hp: int = 5
@@ -60,7 +65,7 @@ class HeartsBarWidget extends Control:
 	var shake_timer: float = 0.0
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(96, 16)
+		custom_minimum_size = Vector2(96, 15)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func set_hp(cur: int, mx: int, hurt: bool) -> void:
@@ -87,9 +92,9 @@ class HeartsBarWidget extends Control:
 
 	func _draw() -> void:
 		var shake_x: float = sin(shake_timer * 70.0) * 3.0 * (shake_timer / 0.24) if shake_timer > 0.0 else 0.0
-		var spacing: float = 13.0 if max_hp <= 7 else 11.0
-		var start_x: float = 4.0 + shake_x
-		var cy: float = 8.0
+		var spacing: float = 13.0 if max_hp <= 7 else 10.5
+		var start_x: float = 5.0 + shake_x
+		var cy: float = 7.5
 		for i in range(max_hp):
 			var filled := i < current_hp
 			var cx := start_x + float(i) * spacing
@@ -97,34 +102,32 @@ class HeartsBarWidget extends Control:
 
 	func _draw_heart(c: Vector2, filled: bool, white_flash: bool) -> void:
 		var pts := PackedVector2Array([
-			c + Vector2(0, 5.2),
-			c + Vector2(-5.0, 0.2),
-			c + Vector2(-5.0, -2.5),
-			c + Vector2(-2.6, -4.6),
-			c + Vector2(0, -2.2),
-			c + Vector2(2.6, -4.6),
-			c + Vector2(5.0, -2.5),
-			c + Vector2(5.0, 0.2),
+			c + Vector2(0, 4.8),
+			c + Vector2(-4.6, 0.2),
+			c + Vector2(-4.6, -2.3),
+			c + Vector2(-2.4, -4.3),
+			c + Vector2(0, -2.0),
+			c + Vector2(2.4, -4.3),
+			c + Vector2(4.6, -2.3),
+			c + Vector2(4.6, 0.2),
 		])
-		var outline := Color(0.05, 0.04, 0.07, 0.95)
 		var fill_col: Color
 		if white_flash:
-			fill_col = Color(1.0, 1.0, 1.0, 1.0)
+			fill_col = Color.WHITE
 		elif filled:
-			fill_col = Color(1.0, 0.84, 0.30, 1.0) if god_mode else Color(0.95, 0.20, 0.28, 1.0)
+			fill_col = Color(1.0, 0.84, 0.30, 1.0) if god_mode else Color(0.95, 0.24, 0.32, 1.0)
 		else:
-			fill_col = Color(0.18, 0.16, 0.22, 0.88)
+			fill_col = Color(0.20, 0.19, 0.26, 0.85)
 		draw_colored_polygon(pts, fill_col)
 		var loop := PackedVector2Array(pts)
 		loop.append(pts[0])
-		draw_polyline(loop, outline, 1.3)
+		draw_polyline(loop, Color(0.04, 0.03, 0.06, 0.85), 1.1, true)
 		if filled and not white_flash:
-			draw_rect(Rect2(c + Vector2(-2.8, -2.8), Vector2(2.0, 1.6)), Color(1.0, 0.88, 0.90, 0.9))
+			draw_circle(c + Vector2(-1.8, -1.8), 1.1, Color(1.0, 0.90, 0.92, 0.85))
 
 
 class WaveBadgeIcon extends Control:
-	## Draws a tiny golden crown (W5 mini-boss), crimson skull (W10 boss), or abyss diamond (W11+).
-	var mode: String = "normal" # "normal", "crown", "skull", "abyss"
+	var mode: String = "normal" # "normal" | "crown" | "skull" | "abyss"
 
 	func _init() -> void:
 		custom_minimum_size = Vector2(14, 14)
@@ -142,19 +145,18 @@ class WaveBadgeIcon extends Control:
 					Vector2(1, 11), Vector2(1, 4), Vector2(4, 7),
 					Vector2(7, 2), Vector2(10, 7), Vector2(13, 4), Vector2(13, 11),
 				])
-				draw_colored_polygon(pts, Color(1.0, 0.82, 0.22))
-				draw_rect(Rect2(2, 11, 10, 2), Color(0.85, 0.56, 0.12))
+				draw_colored_polygon(pts, Color(1.0, 0.82, 0.26))
 			"skull":
-				draw_circle(Vector2(7, 6), 5.0, Color(0.98, 0.28, 0.34))
-				draw_rect(Rect2(4, 9, 6, 3.5), Color(0.98, 0.28, 0.34))
-				draw_rect(Rect2(4.2, 5.0, 2.0, 2.0), Color(0.08, 0.06, 0.10))
-				draw_rect(Rect2(7.8, 5.0, 2.0, 2.0), Color(0.08, 0.06, 0.10))
+				draw_circle(Vector2(7, 6), 4.8, Color(0.98, 0.30, 0.36))
+				draw_rect(Rect2(4.2, 9, 5.6, 3.2), Color(0.98, 0.30, 0.36))
+				draw_circle(Vector2(5.2, 6.0), 1.1, Color(0.08, 0.06, 0.10))
+				draw_circle(Vector2(8.8, 6.0), 1.1, Color(0.08, 0.06, 0.10))
 			"abyss":
 				var pts := PackedVector2Array([
 					Vector2(7, 1), Vector2(13, 7), Vector2(7, 13), Vector2(1, 7),
 				])
-				draw_colored_polygon(pts, Color(0.72, 0.40, 1.0))
-				draw_circle(Vector2(7, 7), 2.2, Color(1.0, 0.95, 1.0))
+				draw_colored_polygon(pts, Color(0.72, 0.44, 1.0))
+				draw_circle(Vector2(7, 7), 2.0, Color.WHITE)
 
 
 func _ready() -> void:
@@ -169,42 +171,37 @@ func _build_ui() -> void:
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(_root)
 
-	# 1. Top 4px full-width ember XP bar (y = 0..4)
+	# 1. Slim 3px Full-Width Amber XP Bar with subtle track slot (y = 0..3)
 	var xp_bg := ColorRect.new()
 	xp_bg.position = Vector2(0, 0)
-	xp_bg.size = Vector2(VIEWPORT_W, 4)
-	xp_bg.color = Color(0.05, 0.04, 0.05, 0.98)
+	xp_bg.size = Vector2(VIEWPORT_W, 3)
+	xp_bg.color = Color(0.11, 0.10, 0.16, 0.98)
 	xp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(xp_bg)
 
 	_xp_fill = ColorRect.new()
 	_xp_fill.position = Vector2(0, 0)
-	_xp_fill.size = Vector2(0, 4)
-	_xp_fill.color = Color(0.96, 0.64, 0.20, 1.0)
+	_xp_fill.size = Vector2(0, 3)
+	_xp_fill.color = UITheme.GOLD_BRIGHT
 	_xp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	xp_bg.add_child(_xp_fill)
 
-	# 2. Compact top safe-area forged-stone header strip (y = 4..42)
+	# 2. Sleek Translucent Top Header Strip (y = 3..39)
 	var header := Panel.new()
-	header.position = Vector2(0, 4)
-	header.size = Vector2(VIEWPORT_W, 38)
+	header.position = Vector2(0, 3)
+	header.size = Vector2(VIEWPORT_W, 36)
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var h_style := StyleBoxFlat.new()
-	h_style.bg_color = Color(0.085, 0.078, 0.095, 0.96)
-	h_style.border_width_top = 1
-	h_style.border_width_bottom = 2
-	h_style.border_color = Color(0.32, 0.34, 0.40, 0.98)
-	header.add_theme_stylebox_override("panel", h_style)
+	UITheme.apply_surface_style(header, "bar_top", 0, 0, 0)
 	_root.add_child(header)
 
-	# Left: HP hearts + Level tag
+	# Left: HP Hearts + Level
 	var left_box := VBoxContainer.new()
-	left_box.position = Vector2(6, 4)
-	left_box.size = Vector2(104, 30)
-	left_box.add_theme_constant_override("separation", 2)
+	left_box.position = Vector2(8, 3)
+	left_box.size = Vector2(114, 30)
+	left_box.add_theme_constant_override("separation", 1)
 	left_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(left_box)
 
@@ -212,15 +209,15 @@ func _build_ui() -> void:
 	left_box.add_child(_hearts_widget)
 
 	_level_label = Label.new()
-	_level_label.text = "LV.1"
-	UITheme.apply_pixel_label(_level_label, 8, Color(0.48, 0.94, 0.88), true)
+	_level_label.text = "LV 1"
+	UITheme.apply_ui_label(_level_label, 9, UITheme.CYAN, true)
 	_level_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left_box.add_child(_level_label)
 
-	# Center: Floor/Boss wave badge + crown/skull icon
+	# Center: Floor / Boss Badge
 	var center_box := HBoxContainer.new()
-	center_box.position = Vector2(110, 8)
-	center_box.size = Vector2(122, 22)
+	center_box.position = Vector2(124, 7)
+	center_box.size = Vector2(112, 22)
 	center_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	center_box.add_theme_constant_override("separation", 4)
 	center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -232,60 +229,44 @@ func _build_ui() -> void:
 
 	_wave_label = Label.new()
 	_wave_label.text = "FLOOR 1"
-	UITheme.apply_pixel_label(_wave_label, 10, Color(0.95, 0.92, 0.86), true)
+	UITheme.apply_arcade_sub_label(_wave_label, 14, UITheme.TEXT_PRIMARY)
 	_wave_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center_box.add_child(_wave_label)
 
-	# Right: Shards + [F1] + ||
+	# Right: Pixel Shard Icon + Count + Minimal Pause Button (permanent [F1] removed!)
 	var right_box := HBoxContainer.new()
-	right_box.position = Vector2(232, 7)
-	right_box.size = Vector2(122, 24)
+	right_box.position = Vector2(240, 6)
+	right_box.size = Vector2(112, 24)
 	right_box.alignment = BoxContainer.ALIGNMENT_END
-	right_box.add_theme_constant_override("separation", 4)
+	right_box.add_theme_constant_override("separation", 5)
 	right_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(right_box)
 
-	var shard_dot := ColorRect.new()
-	shard_dot.custom_minimum_size = Vector2(7, 7)
-	shard_dot.color = Color(1.0, 0.82, 0.25)
-	shard_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	shard_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right_box.add_child(shard_dot)
+	right_box.add_child(UITheme.make_currency_icon("shard", 13))
 
 	_shards_label = Label.new()
 	_shards_label.text = "0"
-	_shards_label.custom_minimum_size = Vector2(28, 0)
-	UITheme.apply_pixel_label(_shards_label, 9, Color(1.0, 0.86, 0.38), true)
+	UITheme.apply_ui_label(_shards_label, 11, UITheme.GOLD_BRIGHT, true)
 	_shards_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	right_box.add_child(_shards_label)
 
-	_debug_btn = Button.new()
-	_debug_btn.text = "[F1]"
-	_debug_btn.custom_minimum_size = Vector2(38, 22)
-	UITheme.apply_button_style(_debug_btn, "iron", Color(0.62, 0.90, 1.0), 8)
-	_debug_btn.pressed.connect(func() -> void:
-		AudioManager.play_ui_click()
-		debug_toggle_requested.emit()
-	)
-	right_box.add_child(_debug_btn)
-
 	_pause_btn = Button.new()
-	_pause_btn.text = "||"
-	_pause_btn.custom_minimum_size = Vector2(24, 22)
-	UITheme.apply_button_style(_pause_btn, "iron", Color(0.96, 0.93, 0.86), 9)
+	_pause_btn.text = "❚❚"
+	_pause_btn.custom_minimum_size = Vector2(28, 24)
+	UITheme.apply_button_style(_pause_btn, "ghost", UITheme.TEXT_PRIMARY, 10, 7)
 	_pause_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
 		pause_toggled.emit()
 	)
 	right_box.add_child(_pause_btn)
 
-	# 3. Crimson 9-Slice Boss HP Bar (below header: y = 46..84)
+	# 3. Sleek Translucent Crimson Boss HP Bar (y = 44..82)
 	_boss_container = PanelContainer.new()
-	_boss_container.position = Vector2(16, 46)
+	_boss_container.position = Vector2(16, 44)
 	_boss_container.size = Vector2(328, 38)
 	_boss_container.visible = false
 	_boss_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.apply_panel_style(_boss_container, "crimson", 10, 7)
+	UITheme.apply_surface_style(_boss_container, "crimson", 10, 12, 6, UITheme.CRIMSON)
 	_root.add_child(_boss_container)
 
 	var boss_vbox := VBoxContainer.new()
@@ -300,84 +281,81 @@ func _build_ui() -> void:
 	_boss_name_label = Label.new()
 	_boss_name_label.text = "THE RUNIC CRYSTAL WARDEN"
 	_boss_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.apply_pixel_label(_boss_name_label, 10, Color(1.0, 0.88, 0.48), true)
+	UITheme.apply_ui_label(_boss_name_label, 10, UITheme.GOLD_BRIGHT, true)
 	_boss_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_top.add_child(_boss_name_label)
 
 	_boss_hp_text = Label.new()
 	_boss_hp_text.text = "2600 / 2600"
-	_boss_hp_text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.apply_pixel_label(_boss_hp_text, 8, Color(1.0, 0.78, 0.82), true)
+	UITheme.apply_ui_label(_boss_hp_text, 9, Color(1.0, 0.80, 0.84), true)
 	_boss_hp_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_top.add_child(_boss_hp_text)
 
 	var bar_track := Control.new()
-	bar_track.custom_minimum_size = Vector2(308, 8)
+	bar_track.custom_minimum_size = Vector2(304, 6)
 	bar_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_vbox.add_child(bar_track)
 
 	var bar_bg := ColorRect.new()
 	bar_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bar_bg.color = Color(0.14, 0.06, 0.08, 1.0)
+	bar_bg.color = Color(0.12, 0.05, 0.08, 0.95)
 	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_track.add_child(bar_bg)
 
 	_boss_hp_fill = ColorRect.new()
 	_boss_hp_fill.position = Vector2(0, 0)
-	_boss_hp_fill.size = Vector2(308, 8)
-	_boss_hp_fill.color = Color(0.94, 0.22, 0.26, 1.0)
+	_boss_hp_fill.size = Vector2(304, 6)
+	_boss_hp_fill.color = UITheme.CRIMSON
 	_boss_hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_track.add_child(_boss_hp_fill)
 
-	# 50% Phase Notch
 	var notch := ColorRect.new()
-	notch.position = Vector2(153, -1)
-	notch.size = Vector2(2, 10)
-	notch.color = Color(1.0, 0.94, 0.72, 0.95)
+	notch.position = Vector2(151, -1)
+	notch.size = Vector2(2, 8)
+	notch.color = UITheme.GOLD_BRIGHT
 	notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_track.add_child(notch)
 
-	# 4. Bottom unobtrusive Dual-Track Rune/Passive & Evolution/Apex icon badges
+	# 4. Bottom Unobtrusive Equipped Badges Strip (tucked cleanly along bottom margin)
 	_traits_row = HBoxContainer.new()
-	_traits_row.position = Vector2(8, 609)
-	_traits_row.size = Vector2(226, 24)
-	_traits_row.add_theme_constant_override("separation", 3)
+	_traits_row.position = Vector2(8, 613)
+	_traits_row.size = Vector2(228, 22)
+	_traits_row.add_theme_constant_override("separation", 4)
 	_traits_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_traits_row)
 
 	_fusions_row = HBoxContainer.new()
-	_fusions_row.position = Vector2(238, 609)
-	_fusions_row.size = Vector2(114, 24)
+	_fusions_row.position = Vector2(240, 613)
+	_fusions_row.size = Vector2(112, 22)
 	_fusions_row.alignment = BoxContainer.ALIGNMENT_END
-	_fusions_row.add_theme_constant_override("separation", 3)
+	_fusions_row.add_theme_constant_override("separation", 4)
 	_fusions_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_fusions_row)
 
-	# 5. Wave 1 quick control hint (stone 9-slice, fades out cleanly)
+	# 5. Slim Wave 1 Control Hint Pill (fades cleanly on first brake/fire)
 	_hint_panel = PanelContainer.new()
-	_hint_panel.position = Vector2(8, 556)
-	_hint_panel.size = Vector2(344, 38)
+	_hint_panel.position = Vector2(24, 558)
+	_hint_panel.size = Vector2(312, 28)
 	_hint_panel.visible = false
 	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.apply_panel_style(_hint_panel, "stone", 8, 6)
+	UITheme.apply_surface_style(_hint_panel, "pill", 999, 12, 4)
 	_root.add_child(_hint_panel)
 
 	var hint_lbl := Label.new()
-	hint_lbl.text = "Drag: 360° Dash  |  Tap Mid-Dash / Space: Brake & Fire"
+	hint_lbl.text = "Drag: Dash  •  Tap / Space: Brake & Fire"
 	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UITheme.apply_body_label(hint_lbl, 11, Color(0.95, 0.88, 0.76))
+	UITheme.apply_ui_label(hint_lbl, 10, UITheme.TEXT_PRIMARY, false)
 	hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_panel.add_child(hint_lbl)
 
-	# 5.5 Sleek Floor Modifier Toast Banner (auto-hidden when Boss HP bar is active)
+	# 6. Non-Blocking Floor Modifier Toast Pill (hidden when Boss bar active)
 	_floor_toast_panel = PanelContainer.new()
-	_floor_toast_panel.position = Vector2(28, 46)
-	_floor_toast_panel.size = Vector2(304, 34)
+	_floor_toast_panel.position = Vector2(34, 48)
+	_floor_toast_panel.size = Vector2(292, 32)
 	_floor_toast_panel.visible = false
 	_floor_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.apply_panel_style(_floor_toast_panel, "stone", 8, 5)
+	UITheme.apply_surface_style(_floor_toast_panel, "elevated", 12, 12, 5, UITheme.GOLD)
 	_root.add_child(_floor_toast_panel)
 
 	var toast_vbox := VBoxContainer.new()
@@ -386,58 +364,105 @@ func _build_ui() -> void:
 	_floor_toast_panel.add_child(toast_vbox)
 
 	_floor_toast_title = Label.new()
-	_floor_toast_title.text = "CLASSIC CRYPT • CRYPT SKIRMISH"
 	_floor_toast_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_pixel_label(_floor_toast_title, 8, Color(0.95, 0.90, 0.80), true)
+	UITheme.apply_ui_label(_floor_toast_title, 10, UITheme.TEXT_PRIMARY, true)
 	_floor_toast_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_vbox.add_child(_floor_toast_title)
 
 	_floor_toast_event = Label.new()
-	_floor_toast_event.text = ""
 	_floor_toast_event.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_floor_toast_event.visible = false
-	UITheme.apply_pixel_label(_floor_toast_event, 8, Color(1.0, 0.36, 0.42), true)
+	UITheme.apply_ui_label(_floor_toast_event, 9, UITheme.GOLD_BRIGHT, true)
 	_floor_toast_event.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_vbox.add_child(_floor_toast_event)
 
-	# 6. Stone 9-Slice Pause Modal
+	# 7. Redesigned Pause Modal with Loadout Glance & Settings
+	_build_pause_modal()
+
+
+func _build_pause_modal() -> void:
 	_pause_modal = ColorRect.new()
 	_pause_modal.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_pause_modal.color = Color(0.03, 0.025, 0.04, 0.76)
+	_pause_modal.color = UITheme.BG_BACKDROP
 	_pause_modal.visible = false
 	_pause_modal.mouse_filter = Control.MOUSE_FILTER_STOP
 	_root.add_child(_pause_modal)
 
-	var p_card := PanelContainer.new()
-	p_card.position = Vector2(56, 212)
-	p_card.size = Vector2(248, 212)
-	UITheme.apply_panel_style(p_card, "stone", 14, 12)
-	_pause_modal.add_child(p_card)
+	_pause_card = PanelContainer.new()
+	_pause_card.position = Vector2(32, 146)
+	_pause_card.size = Vector2(296, 348)
+	UITheme.apply_forged_panel(_pause_card, "gold", 18, 16)
+	_pause_modal.add_child(_pause_card)
 
 	var p_vbox := VBoxContainer.new()
 	p_vbox.add_theme_constant_override("separation", 10)
-	p_card.add_child(p_vbox)
+	_pause_card.add_child(p_vbox)
+
+	var hdr_vbox := VBoxContainer.new()
+	hdr_vbox.add_theme_constant_override("separation", 2)
+	p_vbox.add_child(hdr_vbox)
 
 	var p_title := Label.new()
-	p_title.text = "Dungeon Paused"
+	p_title.text = "PAUSED"
 	p_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_display_label(p_title, 26, Color(0.98, 0.82, 0.36))
-	p_vbox.add_child(p_title)
+	UITheme.apply_display_label(p_title, 24, UITheme.GOLD_BRIGHT)
+	hdr_vbox.add_child(p_title)
 
+	_pause_sub_lbl = Label.new()
+	_pause_sub_lbl.text = "Floor 1  •  Vael"
+	_pause_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_body_label(_pause_sub_lbl, 11, UITheme.TEXT_MUTED)
+	hdr_vbox.add_child(_pause_sub_lbl)
+
+	# Compact Loadout Glance Strip
+	var loadout_box := PanelContainer.new()
+	UITheme.apply_surface_style(loadout_box, "subtle", 10, 10, 8)
+	p_vbox.add_child(loadout_box)
+
+	var lv_vbox := VBoxContainer.new()
+	lv_vbox.add_theme_constant_override("separation", 6)
+	loadout_box.add_child(lv_vbox)
+
+	var lv_hdr := Label.new()
+	lv_hdr.text = "CURRENT BUILD"
+	UITheme.apply_ui_label(lv_hdr, 9, UITheme.TEXT_MUTED, true)
+	lv_vbox.add_child(lv_hdr)
+
+	_pause_loadout_flow = HFlowContainer.new()
+	_pause_loadout_flow.add_theme_constant_override("h_separation", 5)
+	_pause_loadout_flow.add_theme_constant_override("v_separation", 5)
+	lv_vbox.add_child(_pause_loadout_flow)
+
+	_pause_empty_lbl = Label.new()
+	_pause_empty_lbl.text = "No upgrades equipped yet."
+	UITheme.apply_body_label(_pause_empty_lbl, 10, UITheme.TEXT_MUTED)
+	lv_vbox.add_child(_pause_empty_lbl)
+
+	# Action Buttons
 	var resume_btn := Button.new()
 	resume_btn.text = "RESUME"
-	resume_btn.custom_minimum_size = Vector2(0, 36)
-	UITheme.apply_button_style(resume_btn, "ember", Color(1.0, 0.96, 0.88), 11)
+	resume_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.apply_button_style(resume_btn, "ember", Color(1.0, 0.97, 0.92), 12, 8)
 	resume_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
 		pause_toggled.emit()
 	)
 	p_vbox.add_child(resume_btn)
 
+	var settings_btn := Button.new()
+	settings_btn.text = "SETTINGS"
+	settings_btn.custom_minimum_size = Vector2(0, 36)
+	UITheme.apply_button_style(settings_btn, "iron", UITheme.TEXT_PRIMARY, 11, 8)
+	settings_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		settings_requested.emit()
+	)
+	p_vbox.add_child(settings_btn)
+
 	var restart_btn := Button.new()
 	restart_btn.text = "RESTART RUN"
-	restart_btn.custom_minimum_size = Vector2(0, 34)
-	UITheme.apply_button_style(restart_btn, "iron", Color(0.94, 0.91, 0.86), 10)
+	restart_btn.custom_minimum_size = Vector2(0, 36)
+	UITheme.apply_button_style(restart_btn, "iron", UITheme.TEXT_PRIMARY, 11, 8)
 	restart_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
 		set_pause_menu_visible(false)
@@ -445,16 +470,16 @@ func _build_ui() -> void:
 	)
 	p_vbox.add_child(restart_btn)
 
-	var title_btn := Button.new()
-	title_btn.text = "CHANGE HERO"
-	title_btn.custom_minimum_size = Vector2(0, 34)
-	UITheme.apply_button_style(title_btn, "iron", Color(0.98, 0.78, 0.76), 10)
-	title_btn.pressed.connect(func() -> void:
+	var hub_btn := Button.new()
+	hub_btn.text = "RETURN TO HUB"
+	hub_btn.custom_minimum_size = Vector2(0, 34)
+	UITheme.apply_button_style(hub_btn, "ghost", Color(0.96, 0.62, 0.64), 11, 8)
+	hub_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
 		set_pause_menu_visible(false)
 		return_to_title_requested.emit()
 	)
-	p_vbox.add_child(title_btn)
+	p_vbox.add_child(hub_btn)
 
 
 func _connect_signals() -> void:
@@ -493,8 +518,44 @@ func set_hud_visible(v: bool) -> void:
 
 
 func set_pause_menu_visible(v: bool) -> void:
-	if _pause_modal != null:
-		_pause_modal.visible = v
+	if _pause_modal == null:
+		return
+	var was_vis := _pause_modal.visible
+	_pause_modal.visible = v
+	if v:
+		_refresh_pause_loadout()
+		if not was_vis:
+			UITheme.animate_modal_in(_pause_card, _pause_modal, 0.14)
+
+
+func _refresh_pause_loadout() -> void:
+	var hero := DataRegistry.get_hero(RunManager.current_hero_id)
+	var hname := hero.display_name if hero != null else RunManager.current_hero_id.capitalize()
+	if _pause_sub_lbl != null:
+		_pause_sub_lbl.text = "Floor %d  •  %s  •  LV %d" % [RunManager.current_wave, hname, RunManager.level]
+
+	if _pause_loadout_flow == null:
+		return
+	for c in _pause_loadout_flow.get_children():
+		c.queue_free()
+
+	var count := 0
+	for aid in RunManager.apex_hybrids:
+		_pause_loadout_flow.add_child(UITheme.make_icon_badge(str(aid), 0, "apex", 28))
+		count += 1
+	for eid in RunManager.evolved_runes:
+		_pause_loadout_flow.add_child(UITheme.make_icon_badge(str(eid), 0, "evolution", 28))
+		count += 1
+	for rid in RunManager.equipped_runes.keys():
+		_pause_loadout_flow.add_child(UITheme.make_icon_badge(str(rid), int(RunManager.equipped_runes[rid]), "rune", 28))
+		count += 1
+	for pid in RunManager.equipped_passives.keys():
+		_pause_loadout_flow.add_child(UITheme.make_icon_badge(str(pid), int(RunManager.equipped_passives[pid]), "passive", 28))
+		count += 1
+
+	_pause_loadout_flow.visible = count > 0
+	if _pause_empty_lbl != null:
+		_pause_empty_lbl.visible = count == 0
 
 
 func show_control_hint(duration: float = 8.5) -> void:
@@ -518,7 +579,7 @@ func refresh_all() -> void:
 		_floor_toast_panel.visible = false
 	_xp_fill.size.x = VIEWPORT_W * clampf(RunManager.current_xp / maxf(RunManager.xp_needed, 1.0), 0.0, 1.0)
 	_shards_label.text = str(RunManager.run_shards)
-	_level_label.text = "LV.%d" % RunManager.level
+	_level_label.text = "LV %d" % RunManager.level
 	_current_hp = RunManager.current_hp
 	_max_hp = RunManager.max_hp
 	_hearts_widget.god_mode = RunManager.god_mode
@@ -527,8 +588,7 @@ func refresh_all() -> void:
 
 func _on_xp_changed(current_xp: float, xp_needed: float, level: int) -> void:
 	var target_ratio := clampf(current_xp / maxf(xp_needed, 1.0), 0.0, 1.0)
-	_xp_ratio = target_ratio
-	_level_label.text = "LV.%d" % level
+	_level_label.text = "LV %d" % level
 	if _xp_tween != null and _xp_tween.is_valid():
 		_xp_tween.kill()
 	_xp_tween = create_tween()
@@ -547,15 +607,15 @@ func _on_hp_changed(current_hp: int, max_hp: int) -> void:
 func _on_wave_started(wave: int, _total_waves: int, _is_endless: bool) -> void:
 	if wave % 10 == 0:
 		_wave_label.text = "BOSS F%d" % wave
-		UITheme.apply_pixel_label(_wave_label, 10, Color(0.98, 0.34, 0.26), true)
+		UITheme.apply_arcade_sub_label(_wave_label, 14, UITheme.CRIMSON)
 		_wave_icon.set_mode("skull")
 	elif wave % 5 == 0:
 		_wave_label.text = "CRYPT F%d" % wave
-		UITheme.apply_pixel_label(_wave_label, 10, Color(0.98, 0.78, 0.28), true)
+		UITheme.apply_arcade_sub_label(_wave_label, 14, UITheme.GOLD_BRIGHT)
 		_wave_icon.set_mode("crown")
 	else:
 		_wave_label.text = "FLOOR %d" % wave
-		UITheme.apply_pixel_label(_wave_label, 10, Color(0.94, 0.90, 0.84), true)
+		UITheme.apply_arcade_sub_label(_wave_label, 14, UITheme.TEXT_PRIMARY)
 		_wave_icon.set_mode("normal")
 
 	if wave == 1:
@@ -571,7 +631,7 @@ func _on_boss_hp_changed(boss_name: String, current_hp: float, max_hp: float, ac
 		if _boss_visible_target:
 			_boss_visible_target = false
 			var tw := create_tween()
-			tw.tween_property(_boss_container, "modulate:a", 0.0, 0.25)
+			tw.tween_property(_boss_container, "modulate:a", 0.0, 0.22)
 			tw.tween_callback(func() -> void:
 				if not _boss_visible_target:
 					_boss_container.visible = false
@@ -585,29 +645,29 @@ func _on_boss_hp_changed(boss_name: String, current_hp: float, max_hp: float, ac
 		_boss_container.visible = true
 		_boss_container.modulate.a = 0.0
 		var tw := create_tween()
-		tw.tween_property(_boss_container, "modulate:a", 1.0, 0.22)
+		tw.tween_property(_boss_container, "modulate:a", 1.0, 0.20)
 
 	_boss_name_label.text = boss_name.to_upper()
 	var clamped_hp := maxf(current_hp, 0.0)
 	var ratio := clampf(clamped_hp / maxf(max_hp, 1.0), 0.0, 1.0)
-	_boss_hp_fill.size.x = 308.0 * ratio
-	_boss_hp_fill.color = Color(0.94, 0.22, 0.28) if ratio > 0.5 else Color(1.0, 0.46, 0.16)
-	_boss_hp_text.text = "%d/%d" % [int(ceilf(clamped_hp)), int(ceilf(max_hp))]
+	_boss_hp_fill.size.x = 304.0 * ratio
+	_boss_hp_fill.color = UITheme.CRIMSON if ratio > 0.5 else UITheme.EMBER_BRIGHT
+	_boss_hp_text.text = "%d / %d" % [int(ceilf(clamped_hp)), int(ceilf(max_hp))]
 
 
 func _on_floor_modifiers_changed(_wave: int, layout_name: String, theme_name: String, event_id: String, event_title: String) -> void:
 	if _floor_toast_panel == null or _boss_visible_target:
 		return
-	_floor_toast_title.text = "%s • %s" % [layout_name.to_upper(), theme_name.to_upper()]
+	_floor_toast_title.text = "%s  •  %s" % [layout_name, theme_name]
 	if event_id != "" and event_title != "":
 		_floor_toast_event.visible = true
 		_floor_toast_event.text = "★ %s" % event_title.to_upper()
-		var ev_col := Color(1.0, 0.84, 0.26) if event_id == "gilded_swarm" else Color(1.0, 0.34, 0.42)
-		UITheme.apply_pixel_label(_floor_toast_event, 8, ev_col, true)
-		_floor_toast_panel.size = Vector2(304, 38)
+		var ev_col := UITheme.GOLD_BRIGHT if event_id == "gilded_swarm" else UITheme.CRIMSON
+		UITheme.apply_ui_label(_floor_toast_event, 9, ev_col, true)
+		_floor_toast_panel.size = Vector2(292, 40)
 	else:
 		_floor_toast_event.visible = false
-		_floor_toast_panel.size = Vector2(304, 24)
+		_floor_toast_panel.size = Vector2(292, 26)
 
 	if _floor_toast_tween != null and _floor_toast_tween.is_valid():
 		_floor_toast_tween.kill()
@@ -631,101 +691,16 @@ func _on_traits_changed() -> void:
 	for c in _fusions_row.get_children():
 		c.queue_free()
 
-	# Equipped Active Runes (cyan border) & Tactical Passives (violet border) — up to 9 fit cleanly in 226px
 	for rid in RunManager.equipped_runes.keys():
 		var lv: int = int(RunManager.equipped_runes[rid])
-		_traits_row.add_child(_make_badge(str(rid), lv, "rune"))
+		_traits_row.add_child(UITheme.make_icon_badge(str(rid), lv, "rune", 22))
 
 	for pid in RunManager.equipped_passives.keys():
 		var lv: int = int(RunManager.equipped_passives[pid])
-		_traits_row.add_child(_make_badge(str(pid), lv, "passive"))
+		_traits_row.add_child(UITheme.make_icon_badge(str(pid), lv, "passive", 22))
 
-	# Active Tier-1 Evolutions (gold border) & Tier-2 Apex Hybrids (crimson-gold border)
 	for eid in RunManager.evolved_runes:
-		_fusions_row.add_child(_make_badge(str(eid), 0, "evolution"))
+		_fusions_row.add_child(UITheme.make_icon_badge(str(eid), 0, "evolution", 22))
 
 	for aid in RunManager.apex_hybrids:
-		_fusions_row.add_child(_make_badge(str(aid), 0, "apex"))
-
-
-func _make_badge(icon_id: String, level: int, badge_kind: String) -> Control:
-	var panel := Panel.new()
-	panel.custom_minimum_size = Vector2(22, 22)
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	var sb := StyleBoxFlat.new()
-	sb.border_width_left = 1
-	sb.border_width_right = 1
-	sb.border_width_top = 1
-	sb.border_width_bottom = 2
-	match badge_kind:
-		"apex":
-			sb.bg_color = Color(0.24, 0.08, 0.14, 0.96)
-			sb.border_color = Color(1.0, 0.36, 0.56, 1.0)
-		"evolution":
-			sb.bg_color = Color(0.18, 0.12, 0.06, 0.95)
-			sb.border_color = Color(1.0, 0.82, 0.24, 1.0)
-		"passive":
-			sb.bg_color = Color(0.11, 0.08, 0.16, 0.94)
-			sb.border_color = Color(0.72, 0.50, 0.98, 0.98)
-		_:
-			sb.bg_color = Color(0.08, 0.10, 0.13, 0.94)
-			sb.border_color = Color(0.32, 0.88, 1.0, 0.98)
-	panel.add_theme_stylebox_override("panel", sb)
-
-	var tex := _load_icon_safe(icon_id)
-	if tex != null:
-		var tr := TextureRect.new()
-		tr.texture = tex
-		tr.position = Vector2(2, 2)
-		tr.size = Vector2(18, 18)
-		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		panel.add_child(tr)
-	else:
-		var lbl := Label.new()
-		lbl.text = icon_id.substr(0, 2).to_upper()
-		lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
-		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		UITheme.apply_pixel_label(lbl, 8, Color(0.95, 0.91, 0.84), true)
-		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		panel.add_child(lbl)
-
-	if (badge_kind == "rune" or badge_kind == "passive") and level > 0:
-		var pip_col := Color(0.45, 0.94, 1.0) if badge_kind == "rune" else Color(0.82, 0.64, 1.0)
-		for i in range(clampi(level, 1, 3)):
-			var pip := ColorRect.new()
-			pip.position = Vector2(3 + i * 6, 17)
-			pip.size = Vector2(4, 3)
-			pip.color = pip_col
-			pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			panel.add_child(pip)
-	elif badge_kind == "evolution":
-		var star := ColorRect.new()
-		star.position = Vector2(16, 2)
-		star.size = Vector2(4, 4)
-		star.color = Color(1.0, 0.90, 0.34)
-		star.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		panel.add_child(star)
-	elif badge_kind == "apex":
-		var star_a := ColorRect.new()
-		star_a.position = Vector2(16, 2)
-		star_a.size = Vector2(4, 4)
-		star_a.color = Color(1.0, 0.86, 0.30)
-		star_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		panel.add_child(star_a)
-		var star_b := ColorRect.new()
-		star_b.position = Vector2(2, 2)
-		star_b.size = Vector2(4, 4)
-		star_b.color = Color(1.0, 0.36, 0.56)
-		star_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		panel.add_child(star_b)
-
-	return panel
-
-
-func _load_icon_safe(icon_id: String) -> Texture2D:
-	return SpriteLibrary.get_trait_icon(icon_id)
+		_fusions_row.add_child(UITheme.make_icon_badge(str(aid), 0, "apex", 22))

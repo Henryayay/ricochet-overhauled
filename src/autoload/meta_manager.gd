@@ -2,8 +2,10 @@ extends Node
 
 signal sanctuary_changed()
 signal currencies_changed()
+signal settings_changed()
 
 const SAVE_PATH := "user://ricochet_zero_save.json"
+const SETTINGS_PATH := "user://ricochet_zero_settings.json"
 const SAVE_VERSION := 3
 const TOWN_GRID_COLS := 20
 const TOWN_GRID_ROWS := 20
@@ -47,6 +49,10 @@ var selected_hero_id: String = "kip"
 var best_wave: int = 0
 var total_runs: int = 0
 
+# Persisted user preferences (stored independently of gameplay save)
+var sfx_volume: float = 1.0
+var screen_shake_enabled: bool = true
+
 # Multi-zone persistent state
 var active_zone_id: String = "zone_1"
 var unlocked_zones: Array[String] = ["zone_1"]
@@ -77,6 +83,8 @@ func _init() -> void:
 func _ready() -> void:
 	_init_empty_town()
 	load_data()
+	load_settings()
+	call_deferred("apply_settings")
 
 
 func _init_empty_town() -> void:
@@ -110,6 +118,8 @@ func get_building_defs() -> Array[Dictionary]:
 			"color": Color(0.95, 0.40, 0.25),
 			"base_cost": 45,
 			"cost_step": 14,
+			"summary": "Raises weapon, bank-crit, and ram damage across every run.",
+			"highlight": "+8% Weapon DMG / tier",
 			"milestone_desc": "Best tier scales Weapon DMG (+8%/pwr), Bank-Crit Chance (+2%/pwr), Crit DMG (+4%/pwr) & Ram (+5%/pwr).",
 		},
 		{
@@ -127,6 +137,8 @@ func get_building_defs() -> Array[Dictionary]:
 			"color": Color(1.00, 0.66, 0.30),
 			"base_cost": 45,
 			"cost_step": 14,
+			"summary": "Adds starting Max HP, wider pickup reach, and boss heals.",
+			"highlight": "T2: +1 Boss Heal • T4: +2",
 			"milestone_desc": "T2: +1 Boss Meal Heal • T4: +2 Boss Meal Heal. Best tier scales Starting Max HP & Pickup Magnet.",
 		},
 		{
@@ -144,6 +156,8 @@ func get_building_defs() -> Array[Dictionary]:
 			"color": Color(0.40, 0.70, 1.00),
 			"base_cost": 50,
 			"cost_step": 15,
+			"summary": "Speeds up Focus recharge and grants a fatal-hit save at T4.",
+			"highlight": "T4: 1 Fatal Save / Run",
 			"milestone_desc": "T2: +15% Focus Recharge • T3: +1 HP • T4: Divine Shield (1 fatal save/run) & +28% Focus Recharge • T5: +1 HP.",
 		},
 		{
@@ -161,11 +175,13 @@ func get_building_defs() -> Array[Dictionary]:
 			"color": Color(0.35, 0.84, 0.52),
 			"base_cost": 50,
 			"cost_step": 15,
+			"summary": "Powers up hero signature skills, dash rams, and aim Focus.",
+			"highlight": "+6% Ram DMG / tier",
 			"milestone_desc": "T1-T3: Hero Signature Mastery • T4: +0.30s Aim Focus. Best tier scales Dash Ram (+6%/pwr).",
 		},
 		{
 			"id": "apothecary",
-			"name": "Apothecary",
+			"name": "Alchemist",
 			"short_name": "ALCH",
 			"tier_names": [
 				"Potion Cart",
@@ -178,6 +194,8 @@ func get_building_defs() -> Array[Dictionary]:
 			"color": Color(0.72, 0.50, 1.00),
 			"base_cost": 55,
 			"cost_step": 16,
+			"summary": "Boosts Rune effects and unlocks extra slots & Apex fusions.",
+			"highlight": "T3: 4th Slot • T4: Apex",
 			"milestone_desc": "T3: 4th Rune Slot + Rare Runes • T4: Apex Hybrids • T5: 5th Rune Slot. Best tier: +5% Status Potency/pwr.",
 		},
 		{
@@ -195,6 +213,8 @@ func get_building_defs() -> Array[Dictionary]:
 			"color": Color(1.00, 0.82, 0.30),
 			"base_cost": 52,
 			"cost_step": 16,
+			"summary": "Adds Draft rerolls, banishes, Passive slots, and loot greed.",
+			"highlight": "T1: +1 Reroll • T2: 3rd Passive",
 			"milestone_desc": "T1: +1 Reroll • T2: 3rd Passive +1 Banish • T3: 4th Passive, +1 Reroll, +6% Elite BP • T4: +1 Banish.",
 		},
 	]
@@ -912,3 +932,79 @@ func _normalize_building_id(raw_id: String) -> String:
 	if LEGACY_BUILDING_MAP.has(raw_id):
 		return str(LEGACY_BUILDING_MAP[raw_id])
 	return ""
+
+
+# ------------------------------------------------------------------------------
+# Settings Persistence & Progress Reset
+# ------------------------------------------------------------------------------
+
+func has_any_progress() -> bool:
+	return total_runs > 0 or relic_shards > 0 or blueprints > 0 or best_wave > 0 or not town_buildings.is_empty()
+
+
+func reset_all_progress() -> void:
+	relic_shards = 0
+	blueprints = 0
+	grimoires = 0
+	selected_hero_id = "kip"
+	best_wave = 0
+	total_runs = 0
+	active_zone_id = "zone_1"
+	unlocked_zones = ["zone_1"]
+	for key in upgrades.keys():
+		upgrades[key] = 0
+	_init_empty_town()
+	save_data()
+	sanctuary_changed.emit()
+	currencies_changed.emit()
+
+
+func set_sfx_volume(linear: float) -> void:
+	sfx_volume = clampf(linear, 0.0, 1.0)
+	if is_instance_valid(AudioManager) and AudioManager.has_method("set_sfx_volume"):
+		AudioManager.set_sfx_volume(sfx_volume)
+	save_settings()
+	settings_changed.emit()
+
+
+func set_screen_shake_enabled(enabled: bool) -> void:
+	screen_shake_enabled = enabled
+	if is_instance_valid(VFXManager) and VFXManager.has_method("set_screen_shake_enabled"):
+		VFXManager.set_screen_shake_enabled(screen_shake_enabled)
+	save_settings()
+	settings_changed.emit()
+
+
+func apply_settings() -> void:
+	if is_instance_valid(AudioManager) and AudioManager.has_method("set_sfx_volume"):
+		AudioManager.set_sfx_volume(sfx_volume)
+	if is_instance_valid(VFXManager) and VFXManager.has_method("set_screen_shake_enabled"):
+		VFXManager.set_screen_shake_enabled(screen_shake_enabled)
+
+
+func save_settings() -> void:
+	var payload := {
+		"sfx_volume": sfx_volume,
+		"screen_shake_enabled": screen_shake_enabled,
+	}
+	var file := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(JSON.stringify(payload, "\t"))
+	file.close()
+
+
+func load_settings() -> void:
+	if not FileAccess.file_exists(SETTINGS_PATH):
+		return
+	var file := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
+	if file == null:
+		return
+	var text := file.get_as_text()
+	file.close()
+	var parsed: Variant = JSON.parse_string(text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var data: Dictionary = parsed
+	sfx_volume = clampf(float(data.get("sfx_volume", 1.0)), 0.0, 1.0)
+	screen_shake_enabled = bool(data.get("screen_shake_enabled", true))

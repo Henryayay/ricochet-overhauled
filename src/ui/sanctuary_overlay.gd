@@ -1,12 +1,13 @@
 class_name SanctuaryOverlay
-extends CanvasLayer
+extends Control
 
-## Town Sanctuary 20x20 Zoomable Sandbox Hub (360x640 Portrait, layer = 38).
-## Lets players zoom/pan across a lively 20x20 town, construct 6 daily-life trades,
-## freely drag buildings anywhere on unlocked territory, merge identical twins (T1->T5),
-## and unlock the Zone Waygate once all 6 trades reach T5.
+## Full-Bleed Unobstructed 20x20 Town Sanctuary View (360x550 inside HubOverlay Tab 1).
+## Town fills 100% of the canvas with minimal corner pills and collapsible bottom drawers:
+## - Build Drawer: tap any of the 6 trades to preview its effect, key highlight, and cost
+##   BEFORE confirming Build (never blind-buys on first tap).
+## - Building Inspector: tap any placed building to inspect, merge with twins, or salvage.
+## - Tap outside or empty ground to dismiss drawers and enjoy the open living town.
 
-signal sanctuary_closed
 signal sanctuary_updated
 
 const UITheme := preload("res://src/ui/dark_fantasy_theme.gd")
@@ -21,30 +22,45 @@ const TIER_COLORS: Array[Color] = [
 	Color(1.00, 0.36, 0.42), # T5
 ]
 
-var _backdrop: ColorRect
-var _main_frame: PanelContainer
-var _subtitle_lbl: Label
-var _shards_lbl: Label
-var _bp_lbl: Label
-var _best_lbl: Label
-var _t5_lbl: Label
-
 var _vp_container: SubViewportContainer
 var _sub_viewport: SubViewport
 var _town_world: Node2D
-var _zoom_lbl: Label
+
+# Minimal Floating Corner Pills
 var _portal_btn: Button
+var _bonuses_btn: Button
+var _bonuses_popover: PanelContainer
+var _bonuses_vbox: VBoxContainer
+var _zoom_lbl: Label
+var _build_fab: Button
+var _build_fab_dot: Panel
 
-var _dock_panel: PanelContainer
-var _dock_vbox: VBoxContainer
-var _totals_lbl: Label
+# Auto-fading Toast
+var _toast_panel: PanelContainer
+var _toast_lbl: Label
+var _toast_tween: Tween = null
 
+# Collapsible Bottom Drawers
+var _drawer_mode: String = "none" # "none" | "build" | "inspect"
+var _build_drawer: PanelContainer
+var _build_plot_lbl: Label
+var _trade_buttons: Dictionary = {} # btype -> Button
+var _preview_name_lbl: Label
+var _preview_tier_chip_host: Control
+var _preview_summary_lbl: Label
+var _preview_highlight_lbl: Label
+var _preview_confirm_btn: Button
+var _preview_btn_verb_lbl: Label
+var _preview_btn_icon: TextureRect
+var _preview_btn_cost_lbl: Label
+var _preview_btype: String = "forge"
+
+var _inspect_drawer: PanelContainer
+var _inspect_vbox: VBoxContainer
+var _drawer_tween: Tween = null
+
+# Selection & Drag State
 var _selected_cell: Vector2i = Vector2i(8, 9)
-var _force_build_dock: bool = false
-var _status_message: String = ""
-var _status_color: Color = Color(0.86, 0.84, 0.78)
-
-# Viewport pan / building free-drag state
 var _left_down: bool = false
 var _right_pan_down: bool = false
 var _drag_mode: String = "none" # "none" | "pan" | "building"
@@ -54,135 +70,96 @@ var _press_tile: Vector2i = Vector2i(-1, -1)
 
 
 func _ready() -> void:
-	layer = 38
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	clip_contents = true
 	_build_ui()
-	visible = false
+	resized.connect(_on_resized)
+	call_deferred("_sync_viewport_size")
 
 
-func open_sanctuary() -> void:
+func activate_view() -> void:
 	_selected_cell = _find_default_selection()
-	_force_build_dock = false
 	_left_down = false
 	_right_pan_down = false
 	_drag_mode = "none"
-	_status_message = "Drag buildings freely, pinch/wheel to zoom, merge twins!"
-	_status_color = Color(0.86, 0.84, 0.78)
+	_bonuses_popover.visible = false
+	_set_drawer_mode("none", false)
+	_sync_viewport_size()
+	if _sub_viewport != null:
+		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	if _town_world != null:
 		_town_world.reset_camera()
 		_town_world.rebuild_town()
-	_refresh_all()
-	visible = true
-
-	_main_frame.scale = Vector2(0.92, 0.92)
-	_main_frame.modulate.a = 0.0
-	var tw := create_tween()
-	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	tw.set_parallel(true)
-	tw.tween_property(_main_frame, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(_main_frame, "modulate:a", 1.0, 0.14)
+	refresh_all()
 
 
-func close_sanctuary() -> void:
-	visible = false
-	sanctuary_closed.emit()
+func deactivate_view() -> void:
+	_left_down = false
+	_right_pan_down = false
+	_drag_mode = "none"
+	if _sub_viewport != null:
+		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+func get_viewport_rect_size() -> Vector2:
+	return _vp_container.size if _vp_container != null else Vector2.ZERO
+
+
+func get_preview_building_id() -> String:
+	return _preview_btype
+
+
+func is_build_drawer_open() -> bool:
+	return _drawer_mode == "build"
+
+
+func _on_resized() -> void:
+	_sync_viewport_size()
+	_reposition_floating_elements()
+
+
+func _sync_viewport_size() -> void:
+	# SubViewportContainer.stretch = true automatically syncs SubViewport size to full-bleed rect
+	_reposition_floating_elements()
+
+
+func _reposition_floating_elements() -> void:
+	var w := size.x if size.x > 10.0 else 360.0
+	var h := size.y if size.y > 10.0 else 550.0
+	if _build_fab != null:
+		_build_fab.position = Vector2(w - _build_fab.size.x - 12.0, h - _build_fab.size.y - 12.0)
+	if _build_drawer != null:
+		_build_drawer.size.x = w
+		var target_y := h - _build_drawer.size.y if _drawer_mode == "build" else h + 16.0
+		if _drawer_tween == null or not _drawer_tween.is_valid():
+			_build_drawer.position = Vector2(0.0, target_y)
+	if _inspect_drawer != null:
+		_inspect_drawer.size.x = w
+		var target_iy := h - _inspect_drawer.size.y if _drawer_mode == "inspect" else h + 16.0
+		if _drawer_tween == null or not _drawer_tween.is_valid():
+			_inspect_drawer.position = Vector2(0.0, target_iy)
 
 
 func _find_default_selection() -> Vector2i:
-	var nearest := MetaManager.find_nearest_empty_tile(Vector2i(8, 9))
+	var nearest := MetaManager.find_nearest_empty_tile(Vector2i(8, 8))
 	if MetaManager.is_valid_tile(nearest):
 		return nearest
-	return Vector2i(8, 9)
+	return Vector2i(8, 8)
 
 
 func _build_ui() -> void:
-	_backdrop = ColorRect.new()
-	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_backdrop.color = Color(0.03, 0.025, 0.035, 0.94)
-	_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(_backdrop)
-
-	_main_frame = PanelContainer.new()
-	_main_frame.position = Vector2(8, 8)
-	_main_frame.size = Vector2(344, 624)
-	_main_frame.pivot_offset = Vector2(172, 312)
-	UITheme.apply_panel_style(_main_frame, "gold", 8, 6)
-	_backdrop.add_child(_main_frame)
-
-	var root_vbox := VBoxContainer.new()
-	root_vbox.add_theme_constant_override("separation", 4)
-	_main_frame.add_child(root_vbox)
-
-	# 1. Header
-	var header_vbox := VBoxContainer.new()
-	header_vbox.add_theme_constant_override("separation", 1)
-	root_vbox.add_child(header_vbox)
-
-	var title_lbl := Label.new()
-	title_lbl.text = "Town Sanctuary"
-	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_display_label(title_lbl, 24, Color(0.98, 0.82, 0.36))
-	header_vbox.add_child(title_lbl)
-
-	_subtitle_lbl = Label.new()
-	_subtitle_lbl.text = "Drag buildings freely, pinch/wheel to zoom, merge twins!"
-	_subtitle_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_subtitle_lbl.clip_text = true
-	UITheme.apply_body_label(_subtitle_lbl, 11, Color(0.86, 0.84, 0.78))
-	header_vbox.add_child(_subtitle_lbl)
-
-	var curr_panel := PanelContainer.new()
-	UITheme.apply_panel_style(curr_panel, "stone", 6, 3)
-	header_vbox.add_child(curr_panel)
-
-	var curr_hbox := HBoxContainer.new()
-	curr_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	curr_hbox.add_theme_constant_override("separation", 6)
-	curr_panel.add_child(curr_hbox)
-
-	_shards_lbl = Label.new()
-	UITheme.apply_pixel_label(_shards_lbl, 8, Color(1.0, 0.84, 0.34), true)
-	curr_hbox.add_child(_shards_lbl)
-
-	_add_sep(curr_hbox)
-
-	_bp_lbl = Label.new()
-	UITheme.apply_pixel_label(_bp_lbl, 8, Color(0.42, 0.90, 1.0), true)
-	curr_hbox.add_child(_bp_lbl)
-
-	_add_sep(curr_hbox)
-
-	_best_lbl = Label.new()
-	UITheme.apply_pixel_label(_best_lbl, 8, Color(0.82, 0.80, 0.76), false)
-	curr_hbox.add_child(_best_lbl)
-
-	_add_sep(curr_hbox)
-
-	_t5_lbl = Label.new()
-	UITheme.apply_pixel_label(_t5_lbl, 8, Color(0.62, 1.0, 0.74), true)
-	curr_hbox.add_child(_t5_lbl)
-
-	# 2. Zoomable / Pannable 20x20 Town Sandbox Viewport
-	var vp_frame := PanelContainer.new()
-	vp_frame.custom_minimum_size = Vector2(328, 250)
-	UITheme.apply_panel_style(vp_frame, "stone", 2, 2)
-	root_vbox.add_child(vp_frame)
-
-	var vp_holder := Control.new()
-	vp_holder.custom_minimum_size = Vector2(324, 246)
-	vp_holder.clip_contents = true
-	vp_frame.add_child(vp_holder)
-
+	# 1. Full-Bleed Town Sandbox Viewport (100% of available 360x550 area)
 	_vp_container = SubViewportContainer.new()
 	_vp_container.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_vp_container.stretch = true
 	_vp_container.mouse_filter = Control.MOUSE_FILTER_STOP
 	_vp_container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_vp_container.gui_input.connect(_on_viewport_gui_input)
-	vp_holder.add_child(_vp_container)
+	add_child(_vp_container)
 
 	_sub_viewport = SubViewport.new()
-	_sub_viewport.size = Vector2i(324, 246)
+	_sub_viewport.size = Vector2i(360, 550)
 	_sub_viewport.handle_input_locally = false
 	_sub_viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -191,95 +168,764 @@ func _build_ui() -> void:
 	_town_world = TOWN_WORLD_SCRIPT.new()
 	_sub_viewport.add_child(_town_world)
 
-	# Floating HUD controls inside viewport corners
-	var hud_overlay := Control.new()
-	hud_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	hud_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vp_holder.add_child(hud_overlay)
+	# 2. Floating HUD Overlay Layer (non-blocking except corner controls)
+	var hud := Control.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	add_child(hud)
 
-	var top_left_row := HBoxContainer.new()
-	top_left_row.position = Vector2(5, 5)
-	top_left_row.add_theme_constant_override("separation", 4)
-	top_left_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_overlay.add_child(top_left_row)
+	# Top-Left: Compact Waygate Pill + Bonuses Info Pill
+	var tl_row := HBoxContainer.new()
+	tl_row.position = Vector2(10, 10)
+	tl_row.add_theme_constant_override("separation", 6)
+	tl_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(tl_row)
 
-	var zoom_pill := PanelContainer.new()
-	zoom_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.apply_panel_style(zoom_pill, "stone", 4, 2)
-	top_left_row.add_child(zoom_pill)
+	_portal_btn = Button.new()
+	_portal_btn.text = "Gate 0/6"
+	_portal_btn.custom_minimum_size = Vector2(74, 26)
+	UITheme.apply_button_style(_portal_btn, "iron", UITheme.TEXT_PRIMARY, 10, 5)
+	_portal_btn.pressed.connect(_on_portal_pressed)
+	tl_row.add_child(_portal_btn)
+
+	_bonuses_btn = Button.new()
+	_bonuses_btn.text = "Bonuses"
+	_bonuses_btn.custom_minimum_size = Vector2(70, 26)
+	UITheme.apply_button_style(_bonuses_btn, "iron", UITheme.TEXT_PRIMARY, 10, 5)
+	_bonuses_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		_bonuses_popover.visible = not _bonuses_popover.visible
+		_refresh_pills()
+		if _bonuses_popover.visible:
+			_refresh_bonuses_popover()
+			UITheme.animate_modal_in(_bonuses_popover, null, 0.13)
+	)
+	tl_row.add_child(_bonuses_btn)
+
+	# Floating Town Bonuses Popover (forged gothic frame, hidden by default)
+	_bonuses_popover = PanelContainer.new()
+	_bonuses_popover.position = Vector2(10, 42)
+	_bonuses_popover.custom_minimum_size = Vector2(210, 0)
+	_bonuses_popover.visible = false
+	_bonuses_popover.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.apply_forged_panel(_bonuses_popover, "gold", 14, 11)
+	hud.add_child(_bonuses_popover)
+
+	_bonuses_vbox = VBoxContainer.new()
+	_bonuses_vbox.add_theme_constant_override("separation", 5)
+	_bonuses_popover.add_child(_bonuses_vbox)
+
+	# Top-Right: Slim Vertical Translucent Zoom Pill (borderless inner controls)
+	var zoom_card := PanelContainer.new()
+	zoom_card.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	zoom_card.offset_left = -38
+	zoom_card.offset_right = -10
+	zoom_card.offset_top = 10
+	zoom_card.offset_bottom = 118
+	UITheme.apply_surface_style(zoom_card, "glass", 10, 3, 5)
+	hud.add_child(zoom_card)
+
+	var zoom_col := VBoxContainer.new()
+	zoom_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	zoom_col.add_theme_constant_override("separation", 2)
+	zoom_card.add_child(zoom_col)
+
+	var zoom_specs := [
+		{"txt": "+", "fn": func() -> void: _step_zoom(1.22)},
+		{"txt": "−", "fn": func() -> void: _step_zoom(0.82)},
+		{"txt": "⌖", "fn": _on_reset_camera_pressed},
+	]
+	for z_idx in range(zoom_specs.size()):
+		var spec: Dictionary = zoom_specs[z_idx]
+		var zb := Button.new()
+		zb.text = str(spec["txt"])
+		zb.custom_minimum_size = Vector2(24, 24)
+		zb.focus_mode = Control.FOCUS_NONE
+		zb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		zb.add_theme_font_override("font", UITheme.get_ui_bold_font())
+		zb.add_theme_font_size_override("font_size", 12)
+		zb.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
+		zb.add_theme_color_override("font_hover_color", UITheme.GOLD_BRIGHT)
+		zb.add_theme_color_override("font_pressed_color", UITheme.GOLD)
+		zb.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		var z_hov := StyleBoxFlat.new()
+		z_hov.bg_color = Color(1.0, 1.0, 1.0, 0.09)
+		z_hov.set_corner_radius_all(5)
+		zb.add_theme_stylebox_override("hover", z_hov)
+		zb.add_theme_stylebox_override("pressed", z_hov)
+		zb.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		UITheme.attach_spring_button(zb, 1.08, 0.92)
+		zb.pressed.connect(spec["fn"] as Callable)
+		zoom_col.add_child(zb)
+		if z_idx < zoom_specs.size() - 1:
+			var z_sep := ColorRect.new()
+			z_sep.custom_minimum_size = Vector2(14, 1)
+			z_sep.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			z_sep.color = UITheme.BORDER_SUBTLE
+			z_sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			zoom_col.add_child(z_sep)
 
 	_zoom_lbl = Label.new()
 	_zoom_lbl.text = "0.8x"
-	_zoom_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.apply_pixel_label(_zoom_lbl, 8, Color(0.86, 0.88, 0.94), false)
-	zoom_pill.add_child(_zoom_lbl)
+	_zoom_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_ui_label(_zoom_lbl, 8, UITheme.TEXT_MUTED, true)
+	zoom_col.add_child(_zoom_lbl)
 
-	_portal_btn = Button.new()
-	_portal_btn.text = "GATE 0/6"
-	_portal_btn.custom_minimum_size = Vector2(72, 20)
-	_portal_btn.focus_mode = Control.FOCUS_NONE
-	_portal_btn.pressed.connect(_on_portal_pressed)
-	top_left_row.add_child(_portal_btn)
+	# Top-Center Auto-Fading Feedback Toast
+	_toast_panel = PanelContainer.new()
+	_toast_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_toast_panel.offset_left = -132
+	_toast_panel.offset_right = 132
+	_toast_panel.offset_top = 44
+	_toast_panel.offset_bottom = 70
+	_toast_panel.visible = false
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.apply_surface_style(_toast_panel, "elevated", 999, 12, 4, UITheme.GOLD)
+	hud.add_child(_toast_panel)
 
-	var zoom_row := HBoxContainer.new()
-	zoom_row.position = Vector2(236, 5)
-	zoom_row.add_theme_constant_override("separation", 3)
-	zoom_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_overlay.add_child(zoom_row)
+	_toast_lbl = Label.new()
+	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_lbl.clip_text = true
+	_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.apply_ui_label(_toast_lbl, 10, UITheme.TEXT_PRIMARY, true)
+	_toast_panel.add_child(_toast_lbl)
 
-	for spec in [
-		{"txt": "+", "fn": func() -> void: _step_zoom(1.25)},
-		{"txt": "-", "fn": func() -> void: _step_zoom(0.8)},
-		{"txt": "CTR", "fn": _on_reset_camera_pressed},
-	]:
-		var zb := Button.new()
-		zb.text = str(spec["txt"])
-		zb.custom_minimum_size = Vector2(26 if str(spec["txt"]) != "CTR" else 30, 20)
-		zb.focus_mode = Control.FOCUS_NONE
-		UITheme.apply_button_style(zb, "iron", Color(0.95, 0.94, 0.90), 8)
-		zb.pressed.connect(spec["fn"] as Callable)
-		zoom_row.add_child(zb)
-
-	# 3. Context Action / 6-Building Dock
-	_dock_panel = PanelContainer.new()
-	_dock_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_dock_panel.custom_minimum_size = Vector2(0, 174)
-	UITheme.apply_panel_style(_dock_panel, "stone", 6, 5)
-	root_vbox.add_child(_dock_panel)
-
-	_dock_vbox = VBoxContainer.new()
-	_dock_vbox.add_theme_constant_override("separation", 4)
-	_dock_panel.add_child(_dock_vbox)
-
-	# 4. Option-A Totals Strip
-	var totals_panel := PanelContainer.new()
-	UITheme.apply_panel_style(totals_panel, "stone", 5, 3)
-	root_vbox.add_child(totals_panel)
-
-	_totals_lbl = Label.new()
-	_totals_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_totals_lbl.clip_text = true
-	UITheme.apply_pixel_label(_totals_lbl, 8, Color(0.88, 0.86, 0.80), false)
-	totals_panel.add_child(_totals_lbl)
-
-	# 5. Return to Crypt CTA
-	var return_btn := Button.new()
-	return_btn.text = "RETURN TO CRYPT"
-	return_btn.custom_minimum_size = Vector2(0, 34)
-	UITheme.apply_button_style(return_btn, "ember", Color(1.0, 0.96, 0.88), 10)
-	return_btn.pressed.connect(func() -> void:
+	# Bottom-Right Floating "+ BUILD" Action Pill (beveled arcade CTA)
+	_build_fab = Button.new()
+	_build_fab.text = "+ BUILD"
+	_build_fab.size = Vector2(98, 36)
+	_build_fab.position = Vector2(250, 502)
+	UITheme.apply_button_style(_build_fab, "ember", Color(1.0, 0.97, 0.90), 12, 5)
+	_build_fab.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
-		close_sanctuary()
+		open_build_drawer()
 	)
-	root_vbox.add_child(return_btn)
+	hud.add_child(_build_fab)
+
+	_build_fab_dot = UITheme.make_circle_dot(7, UITheme.GOLD_BRIGHT)
+	_build_fab_dot.position = Vector2(86, 4)
+	_build_fab_dot.visible = false
+	_build_fab.add_child(_build_fab_dot)
+
+	# 3. Collapsible Build Drawer (Pre-Purchase Preview) & Building Inspector Sheet
+	_build_build_drawer(hud)
+	_build_inspect_drawer(hud)
 
 
-func _add_sep(parent: Control) -> void:
-	var sep := Label.new()
-	sep.text = "|"
-	UITheme.apply_pixel_label(sep, 8, Color(0.46, 0.44, 0.50), false)
-	parent.add_child(sep)
+func _build_build_drawer(parent: Control) -> void:
+	_build_drawer = PanelContainer.new()
+	_build_drawer.position = Vector2(0, 566)
+	_build_drawer.custom_minimum_size = Vector2(360, 238)
+	_build_drawer.size = Vector2(360, 238)
+	_build_drawer.visible = false
+	_build_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.apply_forged_panel(_build_drawer, "drawer", 12, 10)
+	parent.add_child(_build_drawer)
 
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_build_drawer.add_child(vbox)
+
+	# Header row
+	var hdr := HBoxContainer.new()
+	vbox.add_child(hdr)
+
+	_build_plot_lbl = Label.new()
+	_build_plot_lbl.text = "SANCTUARY PLOT"
+	_build_plot_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_arcade_sub_label(_build_plot_lbl, 13, UITheme.GOLD_BRIGHT)
+	hdr.add_child(_build_plot_lbl)
+
+	var close_btn := Button.new()
+	close_btn.text = "✕"
+	close_btn.custom_minimum_size = Vector2(26, 24)
+	UITheme.apply_button_style(close_btn, "ghost", UITheme.TEXT_PRIMARY, 11, 4)
+	close_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		close_drawers()
+	)
+	hdr.add_child(close_btn)
+
+	# Row 1: 6 Horizontal Trade Selector Tiles (large crisp sprites over stone pedestal glow!)
+	var trade_row := HBoxContainer.new()
+	trade_row.add_theme_constant_override("separation", 4)
+	vbox.add_child(trade_row)
+
+	for def in MetaManager.get_building_defs():
+		var btype := str(def.get("id", "forge"))
+		var short_name := str(def.get("short_name", btype.to_upper()))
+		var bcol: Color = def.get("color", UITheme.GOLD)
+
+		var tb := Button.new()
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(52, 74)
+		tb.text = ""
+		tb.focus_mode = Control.FOCUS_NONE
+		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_trade_buttons[btype] = tb
+
+		var tv := VBoxContainer.new()
+		tv.set_anchors_preset(Control.PRESET_FULL_RECT)
+		tv.alignment = BoxContainer.ALIGNMENT_CENTER
+		tv.add_theme_constant_override("separation", 1)
+		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tb.add_child(tv)
+
+		# Sprite stage with warm radial stone backlight so dark sprites (SMITH) pop clearly
+		var stage := Control.new()
+		stage.custom_minimum_size = Vector2(44, 42)
+		stage.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(stage)
+
+		var glow := TextureRect.new()
+		glow.texture = UITheme.get_pedestal_glow_tex(bcol)
+		glow.set_anchors_preset(Control.PRESET_FULL_RECT)
+		glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		glow.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		glow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stage.add_child(glow)
+
+		var tex := TOWN_WORLD_SCRIPT.load_building_tex("%s_t1.png" % btype)
+		if tex != null:
+			var tr := TextureRect.new()
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+			tr.offset_left = 2
+			tr.offset_right = -2
+			tr.offset_top = 1
+			tr.offset_bottom = -1
+			tr.texture = tex
+			stage.add_child(tr)
+
+		var n_lbl := Label.new()
+		n_lbl.name = "NameLbl"
+		n_lbl.text = short_name
+		n_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UITheme.apply_ui_label(n_lbl, 8, UITheme.TEXT_PRIMARY, true)
+		tv.add_child(n_lbl)
+
+		var cost_row := HBoxContainer.new()
+		cost_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		cost_row.add_theme_constant_override("separation", 2)
+		cost_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(cost_row)
+
+		cost_row.add_child(UITheme.make_currency_icon("shard", 9))
+
+		var c_lbl := Label.new()
+		c_lbl.name = "CostLbl"
+		c_lbl.text = "45"
+		c_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UITheme.apply_ui_label(c_lbl, 8, UITheme.GOLD_BRIGHT, true)
+		cost_row.add_child(c_lbl)
+
+		tb.pressed.connect(func() -> void:
+			AudioManager.play_ui_click()
+			select_preview_building(btype)
+		)
+		UITheme.attach_spring_button(tb, 1.04, 0.95)
+		trade_row.add_child(tb)
+
+	# Row 2: Live Pre-Purchase Preview Card (generous bottom padding so CTA never clips)
+	var prev_card := PanelContainer.new()
+	UITheme.apply_surface_style(prev_card, "subtle", 5, 10, 9)
+	vbox.add_child(prev_card)
+
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 5)
+	prev_card.add_child(pv)
+
+	var p_top := HBoxContainer.new()
+	p_top.add_theme_constant_override("separation", 6)
+	pv.add_child(p_top)
+
+	_preview_name_lbl = Label.new()
+	_preview_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_arcade_sub_label(_preview_name_lbl, 14, UITheme.TEXT_PRIMARY)
+	p_top.add_child(_preview_name_lbl)
+
+	_preview_tier_chip_host = HBoxContainer.new()
+	p_top.add_child(_preview_tier_chip_host)
+
+	_preview_summary_lbl = Label.new()
+	_preview_summary_lbl.custom_minimum_size = Vector2(316, 0)
+	_preview_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UITheme.apply_body_label(_preview_summary_lbl, 11, UITheme.TEXT_SECONDARY)
+	pv.add_child(_preview_summary_lbl)
+
+	var p_bot := HBoxContainer.new()
+	p_bot.add_theme_constant_override("separation", 8)
+	pv.add_child(p_bot)
+
+	_preview_highlight_lbl = Label.new()
+	_preview_highlight_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preview_highlight_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	UITheme.apply_ui_label(_preview_highlight_lbl, 10, UITheme.GOLD_BRIGHT, true)
+	p_bot.add_child(_preview_highlight_lbl)
+
+	_preview_confirm_btn = Button.new()
+	_preview_confirm_btn.text = ""
+	_preview_confirm_btn.custom_minimum_size = Vector2(118, 32)
+	_preview_confirm_btn.pressed.connect(func() -> void:
+		confirm_build_selected()
+	)
+	p_bot.add_child(_preview_confirm_btn)
+
+	var btn_inner := HBoxContainer.new()
+	btn_inner.set_anchors_preset(Control.PRESET_FULL_RECT)
+	btn_inner.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_inner.add_theme_constant_override("separation", 5)
+	btn_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_preview_confirm_btn.add_child(btn_inner)
+
+	_preview_btn_verb_lbl = Label.new()
+	_preview_btn_verb_lbl.text = "BUILD"
+	_preview_btn_verb_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.apply_arcade_sub_label(_preview_btn_verb_lbl, 13, Color(1.0, 0.98, 0.90))
+	btn_inner.add_child(_preview_btn_verb_lbl)
+
+	_preview_btn_icon = UITheme.make_currency_icon("shard", 13)
+	btn_inner.add_child(_preview_btn_icon)
+
+	_preview_btn_cost_lbl = Label.new()
+	_preview_btn_cost_lbl.text = "45"
+	_preview_btn_cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.apply_ui_label(_preview_btn_cost_lbl, 12, Color(1.0, 0.96, 0.82), true)
+	btn_inner.add_child(_preview_btn_cost_lbl)
+
+
+func _build_inspect_drawer(parent: Control) -> void:
+	_inspect_drawer = PanelContainer.new()
+	_inspect_drawer.position = Vector2(0, 566)
+	_inspect_drawer.custom_minimum_size = Vector2(360, 158)
+	_inspect_drawer.size = Vector2(360, 158)
+	_inspect_drawer.visible = false
+	_inspect_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
+	UITheme.apply_forged_panel(_inspect_drawer, "drawer", 14, 12)
+	parent.add_child(_inspect_drawer)
+
+	_inspect_vbox = VBoxContainer.new()
+	_inspect_vbox.add_theme_constant_override("separation", 7)
+	_inspect_drawer.add_child(_inspect_vbox)
+
+
+# ==============================================================================
+# DRAWER STATE & PRE-PURCHASE PREVIEW
+# ==============================================================================
+
+func open_build_drawer(preview_btype: String = "") -> void:
+	_bonuses_popover.visible = false
+	if preview_btype != "" and MetaManager.VALID_BUILDING_IDS.has(preview_btype):
+		_preview_btype = preview_btype
+	elif not MetaManager.VALID_BUILDING_IDS.has(_preview_btype):
+		_preview_btype = "forge"
+	_refresh_build_drawer()
+	_set_drawer_mode("build", true)
+
+
+func open_inspector_drawer(cell: Vector2i) -> void:
+	_bonuses_popover.visible = false
+	_selected_cell = cell
+	_refresh_inspector_drawer(cell)
+	_set_drawer_mode("inspect", true)
+
+
+func close_drawers() -> void:
+	_bonuses_popover.visible = false
+	_set_drawer_mode("none", true)
+
+
+func select_preview_building(btype: String) -> void:
+	if not MetaManager.VALID_BUILDING_IDS.has(btype):
+		return
+	_preview_btype = btype
+	_refresh_build_drawer()
+
+
+func confirm_build_selected() -> bool:
+	return _on_build_pressed(_preview_btype)
+
+
+func _set_drawer_mode(new_mode: String, animate: bool) -> void:
+	_drawer_mode = new_mode
+	var w := size.x if size.x > 10.0 else 360.0
+	var h := size.y if size.y > 10.0 else 550.0
+	if _build_fab != null:
+		_build_fab.visible = (_drawer_mode == "none")
+
+	if _drawer_tween != null and _drawer_tween.is_valid():
+		_drawer_tween.kill()
+
+	var show_build := (_drawer_mode == "build")
+	var show_inspect := (_drawer_mode == "inspect")
+
+	var build_h := clampf(_build_drawer.get_combined_minimum_size().y, 238.0, 272.0)
+	_build_drawer.size = Vector2(w, build_h)
+	var inspect_h := clampf(_inspect_drawer.get_combined_minimum_size().y, 158.0, 198.0)
+	_inspect_drawer.size = Vector2(w, inspect_h)
+
+	if not animate:
+		_build_drawer.visible = show_build
+		_build_drawer.position = Vector2(0.0, (h - build_h) if show_build else (h + 16.0))
+		_inspect_drawer.visible = show_inspect
+		_inspect_drawer.position = Vector2(0.0, (h - inspect_h) if show_inspect else (h + 16.0))
+		return
+
+	_drawer_tween = create_tween()
+	_drawer_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_drawer_tween.set_parallel(true)
+
+	var any_anim := false
+	if show_build:
+		if not _build_drawer.visible:
+			_build_drawer.position = Vector2(0.0, h + 16.0)
+			_build_drawer.visible = true
+		_drawer_tween.tween_property(_build_drawer, "position:y", h - build_h, 0.17).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		any_anim = true
+	elif _build_drawer.visible:
+		_drawer_tween.tween_property(_build_drawer, "position:y", h + 16.0, 0.13).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		any_anim = true
+
+	if show_inspect:
+		if not _inspect_drawer.visible:
+			_inspect_drawer.position = Vector2(0.0, h + 16.0)
+			_inspect_drawer.visible = true
+		_drawer_tween.tween_property(_inspect_drawer, "position:y", h - inspect_h, 0.17).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		any_anim = true
+	elif _inspect_drawer.visible:
+		_drawer_tween.tween_property(_inspect_drawer, "position:y", h + 16.0, 0.13).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		any_anim = true
+
+	if any_anim:
+		_drawer_tween.chain().tween_callback(func() -> void:
+			if _drawer_mode != "build":
+				_build_drawer.visible = false
+			if _drawer_mode != "inspect":
+				_inspect_drawer.visible = false
+		)
+	else:
+		_drawer_tween.kill()
+
+
+func _show_toast(msg: String, color: Color = UITheme.TEXT_PRIMARY) -> void:
+	if _toast_panel == null or _toast_lbl == null:
+		return
+	_toast_lbl.text = msg
+	UITheme.apply_ui_label(_toast_lbl, 10, color, true)
+	if _toast_tween != null and _toast_tween.is_valid():
+		_toast_tween.kill()
+	_toast_panel.visible = true
+	_toast_panel.modulate.a = 0.0
+	_toast_tween = create_tween()
+	_toast_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_toast_tween.tween_property(_toast_panel, "modulate:a", 1.0, 0.14)
+	_toast_tween.tween_interval(2.2)
+	_toast_tween.tween_property(_toast_panel, "modulate:a", 0.0, 0.28)
+	_toast_tween.tween_callback(func() -> void:
+		if _toast_panel != null:
+			_toast_panel.visible = false
+	)
+
+
+# ==============================================================================
+# REFRESH PIPELINE
+# ==============================================================================
+
+func refresh_all() -> void:
+	_refresh_pills()
+	_refresh_world()
+	_refresh_zoom_label()
+	if _bonuses_popover != null and _bonuses_popover.visible:
+		_refresh_bonuses_popover()
+	if _drawer_mode == "build":
+		_refresh_build_drawer()
+	elif _drawer_mode == "inspect":
+		if _is_selected_occupied():
+			_refresh_inspector_drawer(_selected_cell)
+		else:
+			_set_drawer_mode("none", true)
+
+
+func _refresh_pills() -> void:
+	var done_cnt := MetaManager.get_completed_t5_count()
+	var total_trades := MetaManager.VALID_BUILDING_IDS.size()
+	if _portal_btn != null:
+		if MetaManager.is_zone_complete():
+			_portal_btn.text = "Portal Ready!"
+			UITheme.apply_button_style(_portal_btn, "gold", Color(1.0, 0.98, 0.88), 10, 5)
+		else:
+			_portal_btn.text = "Gate %d/%d" % [done_cnt, total_trades]
+			UITheme.apply_button_style(_portal_btn, "iron", UITheme.TEXT_PRIMARY, 10, 5)
+	if _bonuses_btn != null:
+		var pop_open := _bonuses_popover != null and _bonuses_popover.visible
+		UITheme.apply_button_style(_bonuses_btn, "gold" if pop_open else "iron", Color(1.0, 0.98, 0.90) if pop_open else UITheme.TEXT_PRIMARY, 10, 5)
+	if _build_fab_dot != null:
+		_build_fab_dot.visible = MetaManager.has_any_mergeable_pair() or MetaManager.can_afford_any_action()
+
+
+func _refresh_bonuses_popover() -> void:
+	for c in _bonuses_vbox.get_children():
+		c.queue_free()
+
+	var hdr := Label.new()
+	hdr.text = "TOWN BONUSES"
+	UITheme.apply_ui_label(hdr, 10, UITheme.GOLD_BRIGHT, true)
+	_bonuses_vbox.add_child(hdr)
+
+	var dmg_pct := int(round(MetaManager.get_damage_bonus() * 100.0))
+	var hp_bonus := MetaManager.get_max_hp_bonus()
+	var prosp_pct := int(round(MetaManager.get_town_prosperity_bonus() * 100.0))
+	var rune_slots := MetaManager.get_max_rune_slots()
+	var pass_slots := MetaManager.get_max_passive_slots()
+
+	for pair in [
+		["Weapon DMG", "+%d%%" % dmg_pct, UITheme.EMBER_BRIGHT],
+		["Max HP", "+%d" % hp_bonus, UITheme.EMERALD],
+		["Prosperity", "+%d%%" % prosp_pct, UITheme.GOLD_BRIGHT],
+		["Rune Slots", "%d / 5" % rune_slots, UITheme.CYAN],
+		["Passive Slots", "%d / 4" % pass_slots, UITheme.VIOLET],
+	]:
+		var r := HBoxContainer.new()
+		_bonuses_vbox.add_child(r)
+		var l := Label.new()
+		l.text = str(pair[0])
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.apply_body_label(l, 10, UITheme.TEXT_SECONDARY)
+		r.add_child(l)
+		var v := Label.new()
+		v.text = str(pair[1])
+		UITheme.apply_ui_label(v, 10, pair[2] as Color, true)
+		r.add_child(v)
+
+
+func _refresh_world() -> void:
+	if _town_world == null:
+		return
+	var twins: Array[Vector2i] = []
+	if _is_selected_occupied():
+		twins = MetaManager.find_matching_twin_tiles(_selected_cell)
+	_town_world.set_selection_state(_selected_cell, twins)
+
+
+func _refresh_zoom_label() -> void:
+	if _zoom_lbl != null and _town_world != null:
+		_zoom_lbl.text = "%.1fx" % _town_world.get_zoom_value()
+
+
+func _refresh_build_drawer() -> void:
+	var target_cell := _resolve_build_target_tile()
+	var has_plot := MetaManager.is_valid_tile(target_cell)
+	var free_cnt := MetaManager.get_empty_unlocked_tile_count()
+	if has_plot:
+		if free_cnt <= 6:
+			_build_plot_lbl.text = "SANCTUARY PLOT  •  %d LEFT" % free_cnt
+		else:
+			_build_plot_lbl.text = "SANCTUARY PLOT"
+		UITheme.apply_arcade_sub_label(_build_plot_lbl, 13, UITheme.GOLD_BRIGHT)
+	else:
+		_build_plot_lbl.text = "TOWN FULL — MERGE TWINS"
+		UITheme.apply_arcade_sub_label(_build_plot_lbl, 13, UITheme.CRIMSON)
+
+	for def in MetaManager.get_building_defs():
+		var btype := str(def.get("id", "forge"))
+		if not _trade_buttons.has(btype):
+			continue
+		var tb: Button = _trade_buttons[btype]
+		var cost := MetaManager.get_build_cost(btype)
+		var affordable := has_plot and MetaManager.relic_shards >= cost
+		var is_sel := (btype == _preview_btype)
+		var bcol: Color = def.get("color", UITheme.GOLD)
+
+		if is_sel:
+			UITheme.apply_card_button_style(tb, "gold", bcol, 5, false)
+		elif affordable:
+			UITheme.apply_card_button_style(tb, "card", Color(0.55, 0.50, 0.66, 0.50), 5, false)
+		else:
+			UITheme.apply_card_button_style(tb, "subtle", Color.TRANSPARENT, 5, false)
+
+		var n_lbl := tb.find_child("NameLbl", true, false) as Label
+		if n_lbl != null:
+			UITheme.apply_ui_label(n_lbl, 8, bcol.lightened(0.28) if is_sel else (UITheme.TEXT_PRIMARY if affordable else UITheme.TEXT_MUTED), true)
+		var c_lbl := tb.find_child("CostLbl", true, false) as Label
+		if c_lbl != null:
+			c_lbl.text = "%d" % cost
+			UITheme.apply_ui_label(c_lbl, 8, UITheme.GOLD_BRIGHT if affordable else Color(0.90, 0.44, 0.46), true)
+
+	# Update Live Pre-Purchase Preview Card
+	var pdef := MetaManager.get_building_def(_preview_btype)
+	var pcost := MetaManager.get_build_cost(_preview_btype)
+	var pcol: Color = pdef.get("color", UITheme.GOLD)
+	var max_t := MetaManager.get_building_max_tier(_preview_btype)
+	var t1_name := MetaManager.get_building_tier_name(_preview_btype, 1)
+
+	_preview_name_lbl.text = "%s  •  %s" % [str(pdef.get("name", _preview_btype.capitalize())), t1_name]
+	UITheme.apply_arcade_sub_label(_preview_name_lbl, 14, pcol.lightened(0.26))
+
+	for c in _preview_tier_chip_host.get_children():
+		c.queue_free()
+	var badge_txt := ("BEST T%d" % max_t) if max_t > 0 else "NEW"
+	var badge_col := TIER_COLORS[clampi(max_t, 0, 5)] if max_t > 0 else UITheme.EMERALD
+	_preview_tier_chip_host.add_child(UITheme.make_chip(badge_txt, badge_col, false, 8))
+
+	_preview_summary_lbl.text = str(pdef.get("summary", pdef.get("short_role", "")))
+	_preview_highlight_lbl.text = str(pdef.get("highlight", ""))
+
+	var can_buy := has_plot and MetaManager.relic_shards >= pcost
+	_preview_confirm_btn.disabled = not can_buy
+	if not has_plot:
+		UITheme.apply_button_style(_preview_confirm_btn, "iron", UITheme.TEXT_MUTED, 10, 5)
+		_preview_btn_verb_lbl.text = "TOWN FULL"
+		UITheme.apply_arcade_sub_label(_preview_btn_verb_lbl, 12, UITheme.TEXT_MUTED)
+		_preview_btn_icon.visible = false
+		_preview_btn_cost_lbl.visible = false
+	elif can_buy:
+		UITheme.apply_button_style(_preview_confirm_btn, "gold", Color(1.0, 0.98, 0.90), 11, 5)
+		_preview_btn_verb_lbl.text = "BUILD"
+		UITheme.apply_arcade_sub_label(_preview_btn_verb_lbl, 13, Color(1.0, 0.98, 0.90))
+		_preview_btn_icon.visible = true
+		_preview_btn_cost_lbl.visible = true
+		_preview_btn_cost_lbl.text = "%d" % pcost
+		UITheme.apply_ui_label(_preview_btn_cost_lbl, 12, Color(1.0, 0.97, 0.86), true)
+	else:
+		UITheme.apply_button_style(_preview_confirm_btn, "iron", Color(0.92, 0.56, 0.56), 10, 5)
+		_preview_btn_verb_lbl.text = "NEED"
+		UITheme.apply_arcade_sub_label(_preview_btn_verb_lbl, 12, Color(0.94, 0.58, 0.58))
+		_preview_btn_icon.visible = true
+		_preview_btn_cost_lbl.visible = true
+		_preview_btn_cost_lbl.text = "%d" % pcost
+		UITheme.apply_ui_label(_preview_btn_cost_lbl, 11, Color(0.94, 0.58, 0.58), true)
+
+
+func _refresh_inspector_drawer(cell: Vector2i) -> void:
+	for c in _inspect_vbox.get_children():
+		c.queue_free()
+
+	var data := MetaManager.get_tile(cell)
+	if data.is_empty():
+		return
+	var btype := str(data.get("type", "forge"))
+	var tier := clampi(int(data.get("tier", 1)), 1, MetaManager.MAX_BUILDING_TIER)
+	var def := MetaManager.get_building_def(btype)
+	var tier_name := MetaManager.get_building_tier_name(btype, tier)
+	var bcol: Color = def.get("color", UITheme.GOLD)
+	var twins := MetaManager.find_matching_twin_tiles(cell)
+	var is_best := MetaManager.is_tile_best_of_type(cell)
+
+	# Top row: Sprite + Name + Badges + Close
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	_inspect_vbox.add_child(top)
+
+	var tex := TOWN_WORLD_SCRIPT.load_building_tex("%s_t%d.png" % [btype, tier])
+	if tex != null:
+		var tr := TextureRect.new()
+		tr.texture = tex
+		tr.custom_minimum_size = Vector2(32, 32)
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		top.add_child(tr)
+
+	var title_col := VBoxContainer.new()
+	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_col.add_theme_constant_override("separation", 2)
+	top.add_child(title_col)
+
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 6)
+	title_col.add_child(name_row)
+
+	var name_lbl := Label.new()
+	name_lbl.text = "%s (T%d)" % [tier_name, tier]
+	UITheme.apply_ui_label(name_lbl, 12, bcol.lightened(0.24), true)
+	name_row.add_child(name_lbl)
+
+	if is_best:
+		name_row.add_child(UITheme.make_chip("BEST TIER", UITheme.EMERALD, false, 8))
+	else:
+		name_row.add_child(UITheme.make_chip("+PROSPERITY", UITheme.CYAN, false, 8))
+
+	var hl_lbl := Label.new()
+	hl_lbl.text = str(def.get("highlight", def.get("short_role", "")))
+	UITheme.apply_ui_label(hl_lbl, 10, UITheme.GOLD_BRIGHT, true)
+	title_col.add_child(hl_lbl)
+
+	var close_btn := Button.new()
+	close_btn.text = "✕"
+	close_btn.custom_minimum_size = Vector2(26, 26)
+	UITheme.apply_button_style(close_btn, "ghost", UITheme.TEXT_SECONDARY, 11, 6)
+	close_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		close_drawers()
+	)
+	top.add_child(close_btn)
+
+	# Concise effect line
+	var desc_lbl := Label.new()
+	desc_lbl.custom_minimum_size = Vector2(312, 0)
+	desc_lbl.text = str(def.get("summary", def.get("short_role", "")))
+	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UITheme.apply_body_label(desc_lbl, 11, UITheme.TEXT_SECONDARY)
+	_inspect_vbox.add_child(desc_lbl)
+
+	# Action Row: Merge CTA (when twin exists) + Salvage + Build New
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	_inspect_vbox.add_child(act_row)
+
+	if tier >= MetaManager.MAX_BUILDING_TIER:
+		var max_chip := UITheme.make_chip("T5 LANDMARK COMPLETE", UITheme.EMERALD, false, 9)
+		max_chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		act_row.add_child(max_chip)
+	elif not twins.is_empty():
+		var costs := MetaManager.get_merge_costs(tier)
+		var shd_cost := int(costs.get("shards", 0))
+		var bp_cost := int(costs.get("bp", 0))
+		var cost_str := _format_merge_cost(shd_cost, bp_cost)
+		var can_merge := MetaManager.relic_shards >= shd_cost and MetaManager.blueprints >= bp_cost
+		var merge_btn := Button.new()
+		merge_btn.text = "MERGE → T%d (%s)" % [tier + 1, cost_str]
+		merge_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		merge_btn.custom_minimum_size = Vector2(0, 32)
+		merge_btn.disabled = not can_merge
+		UITheme.apply_button_style(merge_btn, "gold" if can_merge else "iron", Color(1.0, 0.98, 0.88) if can_merge else UITheme.TEXT_MUTED, 10, 8)
+		var target_twin: Vector2i = twins[0]
+		merge_btn.pressed.connect(func() -> void: _attempt_merge(cell, target_twin))
+		act_row.add_child(merge_btn)
+	else:
+		var build_twin_btn := Button.new()
+		build_twin_btn.text = "BUILD ANOTHER"
+		build_twin_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		build_twin_btn.custom_minimum_size = Vector2(0, 32)
+		UITheme.apply_button_style(build_twin_btn, "iron", UITheme.TEXT_PRIMARY, 10, 8)
+		build_twin_btn.pressed.connect(func() -> void:
+			AudioManager.play_ui_click()
+			var empty_cell := MetaManager.find_nearest_empty_tile(cell)
+			if MetaManager.is_valid_tile(empty_cell):
+				_selected_cell = empty_cell
+			open_build_drawer(btype)
+		)
+		act_row.add_child(build_twin_btn)
+
+	var refund := MetaManager.get_salvage_refund_tile(cell)
+	var salvage_btn := Button.new()
+	salvage_btn.text = "SALVAGE +%d" % refund
+	salvage_btn.custom_minimum_size = Vector2(106, 32)
+	UITheme.apply_button_style(salvage_btn, "danger", Color(1.0, 0.82, 0.82), 10, 8)
+	salvage_btn.pressed.connect(func() -> void: _on_salvage_pressed(cell))
+	act_row.add_child(salvage_btn)
+
+
+# ==============================================================================
+# TOWN ACTIONS, CAMERA, DRAG & MERGE
+# ==============================================================================
 
 func _step_zoom(factor: float) -> void:
 	if _town_world == null or _vp_container == null:
@@ -294,76 +940,6 @@ func _on_reset_camera_pressed() -> void:
 	if _town_world != null:
 		_town_world.reset_camera()
 	_refresh_zoom_label()
-
-
-func _refresh_zoom_label() -> void:
-	if _zoom_lbl != null and _town_world != null:
-		_zoom_lbl.text = "%.1fx" % _town_world.get_zoom_value()
-
-
-func _set_status(msg: String, color: Color = Color(0.86, 0.84, 0.78)) -> void:
-	_status_message = msg
-	_status_color = color
-	if _subtitle_lbl != null:
-		_subtitle_lbl.text = msg
-		UITheme.apply_body_label(_subtitle_lbl, 11, color)
-
-
-func _refresh_all() -> void:
-	_refresh_header()
-	_refresh_world()
-	_refresh_dock()
-	_refresh_totals()
-	_refresh_zoom_label()
-
-
-func _refresh_header() -> void:
-	if _shards_lbl != null:
-		_shards_lbl.text = "SHD:%d" % MetaManager.relic_shards
-	if _bp_lbl != null:
-		_bp_lbl.text = "BP:%d" % MetaManager.blueprints
-	if _best_lbl != null:
-		_best_lbl.text = "BEST:F%d" % MetaManager.best_wave
-	var done_cnt := MetaManager.get_completed_t5_count()
-	var total_trades := MetaManager.VALID_BUILDING_IDS.size()
-	if _t5_lbl != null:
-		_t5_lbl.text = "T5:%d/%d" % [done_cnt, total_trades]
-	if _portal_btn != null:
-		if MetaManager.is_zone_complete():
-			_portal_btn.text = "PORTAL READY!"
-			UITheme.apply_button_style(_portal_btn, "gold", Color(1.0, 0.96, 0.80), 8)
-		else:
-			_portal_btn.text = "GATE %d/%d" % [done_cnt, total_trades]
-			UITheme.apply_button_style(_portal_btn, "iron", Color(0.74, 0.78, 0.86), 8)
-	if _subtitle_lbl != null:
-		_subtitle_lbl.text = _status_message
-		UITheme.apply_body_label(_subtitle_lbl, 11, _status_color)
-
-
-func _refresh_world() -> void:
-	if _town_world == null:
-		return
-	var twins: Array[Vector2i] = []
-	if _is_selected_occupied() and not _force_build_dock:
-		twins = MetaManager.find_matching_twin_tiles(_selected_cell)
-	_town_world.set_selection_state(_selected_cell, twins)
-
-
-func _refresh_totals() -> void:
-	if _totals_lbl == null:
-		return
-	var dmg_pct := int(round(MetaManager.get_damage_bonus() * 100.0))
-	var hp_bonus := MetaManager.get_max_hp_bonus()
-	var prosp_pct := int(round(MetaManager.get_town_prosperity_bonus() * 100.0))
-	var rune_slots := MetaManager.get_max_rune_slots()
-	var pass_slots := MetaManager.get_max_passive_slots()
-	_totals_lbl.text = "+%d%% DMG | +%d HP | +%d%% PROSP | R:%d/5 | P:%d/4" % [
-		dmg_pct,
-		hp_bonus,
-		prosp_pct,
-		rune_slots,
-		pass_slots,
-	]
 
 
 func _is_selected_occupied() -> bool:
@@ -382,235 +958,36 @@ func _is_twin_tile(a: Vector2i, b: Vector2i) -> bool:
 	return str(da.get("type", "")) == str(db.get("type", "")) and ta == tb and ta >= 1 and ta < MetaManager.MAX_BUILDING_TIER
 
 
-func _refresh_dock() -> void:
-	for c in _dock_vbox.get_children():
-		c.queue_free()
-	if _is_selected_occupied() and not _force_build_dock:
-		_build_occupied_inspector(_selected_cell)
-	else:
-		_build_tier1_dock()
-
-
-func _build_tier1_dock() -> void:
-	var target_cell := _resolve_build_target_tile()
-	var hdr_row := HBoxContainer.new()
-	_dock_vbox.add_child(hdr_row)
-
-	var hdr := Label.new()
-	if MetaManager.is_valid_tile(target_cell):
-		hdr.text = "BUILD T1 @ (%d,%d)" % [target_cell.x + 1, target_cell.y + 1]
-	else:
-		hdr.text = "TOWN FULL - MERGE TWINS!"
-	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.apply_pixel_label(hdr, 8, Color(0.98, 0.82, 0.36) if MetaManager.is_valid_tile(target_cell) else Color(0.98, 0.48, 0.34), true)
-	hdr_row.add_child(hdr)
-
-	var b_count := MetaManager.get_town_building_count()
-	var free_cnt := MetaManager.get_empty_unlocked_tile_count()
-	var plots_lbl := Label.new()
-	plots_lbl.text = "BLDG:%d | FREE:%d" % [b_count, free_cnt]
-	UITheme.apply_pixel_label(plots_lbl, 8, Color(0.72, 0.78, 0.86), false)
-	hdr_row.add_child(plots_lbl)
-
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 4)
-	grid.add_theme_constant_override("v_separation", 4)
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_dock_vbox.add_child(grid)
-
-	for def in MetaManager.get_building_defs():
-		var btype := str(def.get("id", "forge"))
-		var cost := MetaManager.get_build_cost(btype)
-		var can_afford := MetaManager.is_valid_tile(target_cell) and MetaManager.relic_shards >= cost
-		var short_name := str(def.get("short_name", btype.to_upper()))
-		var bcol: Color = def.get("color", Color(0.95, 0.75, 0.35))
-
-		var b := Button.new()
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(96, 52)
-		b.focus_mode = Control.FOCUS_NONE
-		b.text = ""
-		if can_afford:
-			UITheme.apply_panel_button_style(b, "gold", Color(0.96, 0.94, 0.92, 1.0), Color(1.14, 1.10, 1.04, 1.0))
-		else:
-			UITheme.apply_panel_button_style(b, "stone", Color(0.72, 0.70, 0.75, 0.94), Color(0.86, 0.84, 0.88, 0.98))
-
-		var hbox := HBoxContainer.new()
-		hbox.set_anchors_preset(Control.PRESET_FULL_RECT)
-		hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		hbox.add_theme_constant_override("separation", 3)
-		hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		b.add_child(hbox)
-
-		var tex := TOWN_WORLD_SCRIPT.load_building_tex("%s_t1.png" % btype)
-		if tex != null:
-			var tr := TextureRect.new()
-			tr.texture = tex
-			tr.custom_minimum_size = Vector2(32, 32)
-			tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			hbox.add_child(tr)
-
-		var tvbox := VBoxContainer.new()
-		tvbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		tvbox.add_theme_constant_override("separation", 1)
-		tvbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hbox.add_child(tvbox)
-
-		var n_lbl := Label.new()
-		n_lbl.text = short_name
-		UITheme.apply_pixel_label(n_lbl, 8, bcol.lightened(0.22) if can_afford else Color(0.72, 0.70, 0.74), true)
-		n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tvbox.add_child(n_lbl)
-
-		var c_lbl := Label.new()
-		c_lbl.text = "%d SHD" % cost
-		UITheme.apply_pixel_label(c_lbl, 8, Color(1.0, 0.86, 0.34) if can_afford else Color(0.86, 0.42, 0.38), false)
-		c_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tvbox.add_child(c_lbl)
-
-		b.pressed.connect(func() -> void: _on_build_pressed(btype))
-		grid.add_child(b)
-
-	var tip := Label.new()
-	if MetaManager.has_any_mergeable_pair():
-		tip.text = "Tap/drag matching twins to merge! Extra buildings boost Prosperity."
-		UITheme.apply_body_label(tip, 10, Color(1.0, 0.86, 0.36))
-	else:
-		tip.text = "Drag buildings anywhere on unlocked cobbles. Pan empty ground."
-		UITheme.apply_body_label(tip, 10, Color(0.78, 0.80, 0.86))
-	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tip.clip_text = true
-	_dock_vbox.add_child(tip)
-
-
-func _build_occupied_inspector(cell: Vector2i) -> void:
-	var data := MetaManager.get_tile(cell)
-	var btype := str(data.get("type", "forge"))
-	var tier := clampi(int(data.get("tier", 1)), 1, MetaManager.MAX_BUILDING_TIER)
-	var def := MetaManager.get_building_def(btype)
-	var tier_name := MetaManager.get_building_tier_name(btype, tier)
-	var bcol: Color = def.get("color", Color(0.95, 0.80, 0.35))
-	var twins := MetaManager.find_matching_twin_tiles(cell)
-	var is_best := MetaManager.is_tile_best_of_type(cell)
-
-	# Row 1: Tier Name + Option-A Role Tag
-	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 4)
-	_dock_vbox.add_child(top_row)
-
-	var name_lbl := Label.new()
-	name_lbl.text = "%s (T%d)" % [tier_name.to_upper(), tier]
-	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_lbl.clip_text = true
-	UITheme.apply_pixel_label(name_lbl, 9, bcol.lightened(0.22), true)
-	top_row.add_child(name_lbl)
-
-	var role_lbl := Label.new()
-	if is_best:
-		role_lbl.text = "BEST TIER"
-		UITheme.apply_pixel_label(role_lbl, 8, Color(0.55, 1.0, 0.72), true)
-	else:
-		role_lbl.text = "+PROSPERITY"
-		UITheme.apply_pixel_label(role_lbl, 8, Color(0.45, 0.88, 1.0), false)
-	top_row.add_child(role_lbl)
-
-	# Row 2: Active Effect & Milestone Description
-	var desc_lbl := Label.new()
-	desc_lbl.text = str(def.get("milestone_desc", def.get("short_role", "")))
-	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	UITheme.apply_body_label(desc_lbl, 11, Color(0.88, 0.90, 0.94))
-	_dock_vbox.add_child(desc_lbl)
-
-	# Row 3: Merge Hint
-	var hint_lbl := Label.new()
-	hint_lbl.clip_text = true
-	if tier >= MetaManager.MAX_BUILDING_TIER:
-		hint_lbl.text = "MAX TIER LANDMARK - COUNTS TOWARD ZONE PORTAL!"
-		UITheme.apply_pixel_label(hint_lbl, 8, Color(0.55, 1.0, 0.74), true)
-	elif not twins.is_empty():
-		var costs := MetaManager.get_merge_costs(tier)
-		var shd_cost := int(costs.get("shards", 0))
-		var bp_cost := int(costs.get("bp", 0))
-		var cost_str := _format_merge_cost(shd_cost, bp_cost)
-		if MetaManager.relic_shards >= shd_cost and MetaManager.blueprints >= bp_cost:
-			hint_lbl.text = "TAP OR DRAG GLOWING TWIN TO MERGE (%s)!" % cost_str
-			UITheme.apply_pixel_label(hint_lbl, 8, Color(1.0, 0.84, 0.28), true)
-		else:
-			hint_lbl.text = "TWIN READY - NEED %s TO MERGE" % cost_str
-			UITheme.apply_pixel_label(hint_lbl, 8, Color(0.98, 0.48, 0.34), true)
-	else:
-		var short_n := str(def.get("short_name", btype.to_upper()))
-		hint_lbl.text = "BUILD ANOTHER T%d %s TO MERGE -> T%d" % [tier, short_n, tier + 1]
-		UITheme.apply_pixel_label(hint_lbl, 8, Color(0.62, 0.88, 1.0), false)
-	_dock_vbox.add_child(hint_lbl)
-
-	# Row 4: Actions
-	var act_row := HBoxContainer.new()
-	act_row.add_theme_constant_override("separation", 6)
-	_dock_vbox.add_child(act_row)
-
-	var refund := MetaManager.get_salvage_refund_tile(cell)
-	var salvage_btn := Button.new()
-	salvage_btn.text = "SALVAGE (+%d SHD)" % refund
-	salvage_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	salvage_btn.custom_minimum_size = Vector2(0, 28)
-	UITheme.apply_button_style(salvage_btn, "iron", Color(1.0, 0.78, 0.74), 8)
-	salvage_btn.pressed.connect(func() -> void: _on_salvage_pressed(cell))
-	act_row.add_child(salvage_btn)
-
-	var build_new_btn := Button.new()
-	build_new_btn.text = "BUILD NEW"
-	build_new_btn.custom_minimum_size = Vector2(106, 28)
-	var has_empty := MetaManager.get_empty_unlocked_tile_count() > 0
-	UITheme.apply_button_style(build_new_btn, "gold" if has_empty else "iron", Color(1.0, 0.96, 0.84), 8)
-	build_new_btn.pressed.connect(func() -> void:
-		AudioManager.play_ui_click()
-		_force_build_dock = true
-		var empty_cell := MetaManager.find_nearest_empty_tile(_selected_cell)
-		if MetaManager.is_valid_tile(empty_cell):
-			_selected_cell = empty_cell
-			_force_build_dock = false
-		_refresh_all()
-	)
-	act_row.add_child(build_new_btn)
-
-
 func _resolve_build_target_tile() -> Vector2i:
 	if MetaManager.is_valid_tile(_selected_cell) and MetaManager.is_tile_unlocked(_selected_cell) and MetaManager.get_tile(_selected_cell).is_empty():
 		return _selected_cell
 	return MetaManager.find_nearest_empty_tile(Vector2i(10, 10))
 
 
-func _on_build_pressed(btype: String) -> void:
+func _on_build_pressed(btype: String) -> bool:
 	var target := _resolve_build_target_tile()
 	if not MetaManager.is_valid_tile(target):
 		AudioManager.play_shield_block()
-		_set_status("Town courtyard full! Merge twins or reach deeper Floors.", Color(0.98, 0.56, 0.36))
-		return
+		_show_toast("Town full — merge twins or climb deeper!", UITheme.EMBER_BRIGHT)
+		return false
 	var cost := MetaManager.get_build_cost(btype)
 	if MetaManager.relic_shards < cost:
 		AudioManager.play_shield_block()
-		var def := MetaManager.get_building_def(btype)
-		_set_status("Need %d SHD to build %s." % [cost, str(def.get("name", btype))], Color(0.98, 0.52, 0.38))
-		return
+		_show_toast("Need %d Shards to build." % cost, UITheme.CRIMSON)
+		return false
 	if MetaManager.build_at_tile(btype, target):
 		AudioManager.play_ui_click()
 		_selected_cell = target
-		_force_build_dock = false
 		var tname := MetaManager.get_building_tier_name(btype, 1)
-		_set_status("Built %s at (%d,%d)!" % [tname, target.x + 1, target.y + 1], Color(0.62, 1.0, 0.78))
+		_show_toast("Built %s!" % tname, UITheme.EMERALD)
 		if _town_world != null:
 			_town_world.rebuild_town()
 			_town_world.play_bounce(target, 1.18)
 		sanctuary_updated.emit()
-		_refresh_all()
+		open_inspector_drawer(target)
+		refresh_all()
+		return true
+	return false
 
 
 func _on_salvage_pressed(cell: Vector2i) -> void:
@@ -623,12 +1000,12 @@ func _on_salvage_pressed(cell: Vector2i) -> void:
 	var refund := MetaManager.salvage_tile(cell)
 	if refund > 0:
 		AudioManager.play_ui_click()
-		_force_build_dock = false
-		_set_status("Salvaged %s for +%d SHD." % [tname, refund], Color(1.0, 0.84, 0.38))
+		_show_toast("Salvaged %s (+%d SHD)" % [tname, refund], UITheme.GOLD_BRIGHT)
 		if _town_world != null:
 			_town_world.rebuild_town()
 		sanctuary_updated.emit()
-		_refresh_all()
+		close_drawers()
+		refresh_all()
 
 
 func _on_portal_pressed() -> void:
@@ -637,13 +1014,13 @@ func _on_portal_pressed() -> void:
 		if _town_world != null:
 			_town_world.focus_waygate()
 			_refresh_zoom_label()
-		_set_status("All 6 T5 Landmarks complete! Zone 2 Waygate unlocks in Phase 3.", Color(0.45, 0.96, 1.0))
+		_show_toast("All 6 T5 Landmarks complete! Zone 2 unlocks next.", UITheme.CYAN)
 	else:
 		AudioManager.play_ui_click()
 		var done := MetaManager.get_completed_t5_count()
 		var total := MetaManager.VALID_BUILDING_IDS.size()
-		_set_status("Upgrade all 6 trades to T5 (%d/%d) to activate the Zone Portal!" % [done, total], Color(0.98, 0.82, 0.38))
-	_refresh_header()
+		_show_toast("Upgrade all 6 trades to T5 (%d/%d) to open Waygate." % [done, total], UITheme.GOLD_BRIGHT)
+	_refresh_pills()
 
 
 func _on_viewport_gui_input(event: InputEvent) -> void:
@@ -673,6 +1050,7 @@ func _on_viewport_gui_input(event: InputEvent) -> void:
 			return
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
+				_bonuses_popover.visible = false
 				_left_down = true
 				_drag_mode = "none"
 				_press_pos = mb.position
@@ -698,9 +1076,7 @@ func _on_viewport_gui_input(event: InputEvent) -> void:
 				if MetaManager.is_valid_tile(_press_tile) and MetaManager.is_tile_unlocked(_press_tile) and not MetaManager.get_tile(_press_tile).is_empty():
 					_drag_mode = "building"
 					_selected_cell = _press_tile
-					_force_build_dock = false
 					_refresh_world()
-					_refresh_dock()
 				else:
 					_drag_mode = "pan"
 			if _drag_mode == "pan":
@@ -716,9 +1092,7 @@ func _handle_building_drop(src: Vector2i, dst: Vector2i) -> void:
 		return
 	if not MetaManager.is_tile_unlocked(dst):
 		AudioManager.play_shield_block()
-		var req := MetaManager.get_tile_unlock_depth(dst)
-		_set_status("Reach Floor %d to expand town onto that tile!" % req, Color(0.98, 0.72, 0.36))
-		_refresh_header()
+		_show_toast("Reach Floor %d to expand onto that tile." % MetaManager.get_tile_unlock_depth(dst), UITheme.GOLD_BRIGHT)
 		return
 	var dst_data := MetaManager.get_tile(dst)
 	if dst_data.is_empty():
@@ -727,66 +1101,55 @@ func _handle_building_drop(src: Vector2i, dst: Vector2i) -> void:
 			AudioManager.play_ui_click()
 			var tname := MetaManager.get_building_tier_name(str(moved.get("type", "")), int(moved.get("tier", 1)))
 			_selected_cell = dst
-			_force_build_dock = false
-			_set_status("Moved %s to (%d,%d)." % [tname, dst.x + 1, dst.y + 1], Color(0.62, 0.92, 1.0))
+			_show_toast("Moved %s" % tname, UITheme.CYAN)
 			_town_world.rebuild_town()
 			_town_world.play_bounce(dst, 1.14)
 			sanctuary_updated.emit()
-			_refresh_all()
+			refresh_all()
 	elif _is_twin_tile(src, dst):
 		_attempt_merge(src, dst)
 	else:
 		AudioManager.play_shield_block()
-		_set_status("Tile occupied by a different building.", Color(0.98, 0.56, 0.36))
-		_refresh_header()
+		_show_toast("Tile occupied by another building.", UITheme.EMBER_BRIGHT)
 
 
 func _handle_tile_tap(cell: Vector2i) -> void:
 	if not MetaManager.is_valid_tile(cell):
+		close_drawers()
 		return
 	if not MetaManager.is_tile_unlocked(cell):
+		if _drawer_mode != "none":
+			close_drawers()
+			return
 		AudioManager.play_shield_block()
-		var req := MetaManager.get_tile_unlock_depth(cell)
-		_set_status("Reach Floor %d to reclaim this plot." % req, Color(0.98, 0.72, 0.36))
-		_refresh_header()
+		_show_toast("Reach Floor %d to reclaim this plot." % MetaManager.get_tile_unlock_depth(cell), UITheme.GOLD_BRIGHT)
 		return
 
 	var tapped := MetaManager.get_tile(cell)
-	var sel_occupied := _is_selected_occupied() and not _force_build_dock
+	var sel_occupied := _is_selected_occupied() and _drawer_mode == "inspect"
 
 	if tapped.is_empty():
 		AudioManager.play_ui_click()
+		if _drawer_mode != "none" and _selected_cell == cell:
+			close_drawers()
+			return
 		_selected_cell = cell
-		_force_build_dock = false
-		_set_status("Tile (%d,%d) selected - pick a trade below to build." % [cell.x + 1, cell.y + 1], Color(0.88, 0.86, 0.80))
-		_refresh_all()
+		open_build_drawer()
+		refresh_all()
 		return
 
 	if sel_occupied and _is_twin_tile(_selected_cell, cell):
 		_attempt_merge(_selected_cell, cell)
 		return
 
-	if _selected_cell == cell and not _force_build_dock:
+	if _drawer_mode == "inspect" and _selected_cell == cell:
 		AudioManager.play_ui_click()
-		_force_build_dock = true
-		_set_status("Pick a trade below or drag buildings anywhere!", Color(0.86, 0.84, 0.78))
-		_refresh_all()
+		close_drawers()
 		return
 
 	AudioManager.play_ui_click()
-	_selected_cell = cell
-	_force_build_dock = false
-	var btype := str(tapped.get("type", ""))
-	var tier := int(tapped.get("tier", 1))
-	var tname := MetaManager.get_building_tier_name(btype, tier)
-	var twins := MetaManager.find_matching_twin_tiles(cell)
-	if not twins.is_empty() and tier < MetaManager.MAX_BUILDING_TIER:
-		var costs := MetaManager.get_merge_costs(tier)
-		var cost_str := _format_merge_cost(int(costs.get("shards", 0)), int(costs.get("bp", 0)))
-		_set_status("%s selected - tap/drag glowing twin to merge (%s)!" % [tname, cost_str], Color(1.0, 0.86, 0.34))
-	else:
-		_set_status("%s (T%d) selected - drag onto any empty tile to move." % [tname, tier], Color(0.86, 0.88, 0.94))
-	_refresh_all()
+	open_inspector_drawer(cell)
+	refresh_all()
 
 
 func _format_merge_cost(shard_cost: int, bp_cost: int) -> String:
@@ -807,31 +1170,27 @@ func _attempt_merge(cell_a: Vector2i, cell_b: Vector2i) -> void:
 		var new_tier := int(res.get("tier", 2))
 		var tname := MetaManager.get_building_tier_name(btype, new_tier)
 		_selected_cell = cell_b
-		_force_build_dock = false
-		_set_status("MERGED -> %s (T%d)!" % [tname, new_tier], Color(1.0, 0.88, 0.32))
+		_show_toast("Merged → %s (T%d)!" % [tname, new_tier], UITheme.GOLD_BRIGHT)
 		if _town_world != null:
 			_town_world.rebuild_town()
 			_town_world.play_bounce(cell_b, 1.26)
 		sanctuary_updated.emit()
-		_refresh_all()
+		open_inspector_drawer(cell_b)
+		refresh_all()
 	else:
 		var reason := str(res.get("reason", ""))
 		var bp_need := int(res.get("bp_cost", 0))
 		var shd_need := int(res.get("shard_cost", 0))
 		if reason == "insufficient_both":
 			AudioManager.play_shield_block()
-			_set_status("Need %s to merge!" % _format_merge_cost(shd_need, bp_need), Color(0.98, 0.44, 0.34))
-			_refresh_header()
+			_show_toast("Need %s to merge!" % _format_merge_cost(shd_need, bp_need), UITheme.CRIMSON)
 		elif reason == "insufficient_blueprints":
 			AudioManager.play_shield_block()
-			_set_status("Need %d BP (Drop from Bosses/Elites)" % bp_need, Color(0.98, 0.44, 0.34))
-			_refresh_header()
+			_show_toast("Need %d BP (Boss / Elite drops)" % bp_need, UITheme.CRIMSON)
 		elif reason == "insufficient_shards":
 			AudioManager.play_shield_block()
-			_set_status("Need %d SHD to merge!" % shd_need, Color(0.98, 0.44, 0.34))
-			_refresh_header()
+			_show_toast("Need %d SHD to merge!" % shd_need, UITheme.CRIMSON)
 		else:
 			AudioManager.play_ui_click()
-			_selected_cell = cell_b
-			_force_build_dock = false
-			_refresh_all()
+			open_inspector_drawer(cell_b)
+			refresh_all()

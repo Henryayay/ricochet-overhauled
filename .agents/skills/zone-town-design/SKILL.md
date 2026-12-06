@@ -20,9 +20,10 @@ Also read and obey the global `2d-building-rules` skill (`32×32` px sub-tile gr
 1. **Design 6 Zone-Themed Daily-Life Trades (T1 -> T5)**:
    - Avoid generic war-bunkers or identical gothic castles. Choose 6 everyday trades grounded in the zone's theme (e.g., for Zone 2 *Clockwork Crypt*: Tinker, Steam Bakery, Chime Chapel, Tea House, Alchemist, Pawn Bazaar).
    - Map each trade cleanly to distinct vertical player stats (`MetaManager`) with meaningful T2–T5 milestones.
-2. **Preserve Option A Balance**:
-   - Only the **highest tier** of each trade grants combat stats (`get_building_effective_power`).
-   - Duplicate/extra buildings add visual liveliness (`get_town_liveliness_score`) and feed a **capped** Town Prosperity bonus (`MAX_TOWN_PROSPERITY_BONUS = 0.25` Loot/XP).
+2. **Preserve Option A & Hard-Earned Economy Balance** (also follow `gameplay-balance` skill):
+   - Only the **highest tier** of each trade grants combat stats (`get_building_effective_power`) using flattened `TIER_POWER = [0.0, 1.0, 2.0, 3.5, 5.5, 8.0]`.
+   - Duplicate/extra buildings add visual liveliness (`get_town_liveliness_score`) and feed a **capped** Town Prosperity bonus (`MAX_TOWN_PROSPERITY_BONUS = 0.15` Loot/XP).
+   - Keep T1 build costs scaled by cumulative tier-units (never reset downward on merge) and merges dual-cost (`SHD + BP` from T2→T3+).
 3. **Art Direction & Approval Gate (Mandatory)**:
    - Give every trade its own unmistakable silhouette, vibrant color palette, warm dark pixel outline (`#1D1820` / `#08060A`), and an **oversized rooftop emblem** readable even at `0.75×` zoom (giant bread/croissant, foaming mug, glowing potion flask, striped awning + coin/scales, bell/stained glass, forge chimney).
    - Ensure T1 -> T5 progression visibly grows footprint, detail, height, and color richness.
@@ -87,5 +88,5 @@ Always execute Godot steps **sequentially** (never concurrently):
    ```
 3. **Headless Town Verification Script** (`verify_town.gd`, backing up & restoring `user://ricochet_zero_save.json`):
    - Assert every building (`64×64`) and env texture loads with zero errors.
-   - Assert `_ground_tex` size (`1920×1920`), prop spawn count, starter villager count (`>= 4`), Option-A damage invariance, free `20×20` move/merge, capped prosperity (`<= 0.25`), save migration, and fountain/prop auto-yield + restore on build/move/salvage.
+   - Assert `_ground_tex` size (`1920×1920`), prop spawn count, starter villager count (`>= 4`), Option-A damage invariance, free `20×20` move + dual-cost merge, capped prosperity (`<= 0.15`), save migration, and fountain/prop auto-yield + restore on build/move/salvage.
    - Run with `2>&1 | Out-String` and confirm `ALL_TOWN_TESTS_PASSED` and exit code `0`.
