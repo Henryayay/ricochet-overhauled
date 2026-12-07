@@ -127,6 +127,17 @@ func _close_current_draft() -> void:
 	draft_closed.emit()
 
 
+func _layout_for_viewport() -> void:
+	if _panel_root == null:
+		return
+	var margin := _panel_root.get_node_or_null("SafeMargin") as MarginContainer
+	if margin == null:
+		return
+	var insets := UITheme.get_safe_insets(get_viewport())
+	margin.add_theme_constant_override("margin_top", 22 + int(roundf(insets.x)))
+	margin.add_theme_constant_override("margin_bottom", 14 + int(roundf(insets.y)))
+
+
 func _build_ui() -> void:
 	_backdrop = ColorRect.new()
 	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -140,12 +151,17 @@ func _build_ui() -> void:
 	_backdrop.add_child(_panel_root)
 
 	var margin := MarginContainer.new()
+	margin.name = "SafeMargin"
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 14)
 	margin.add_theme_constant_override("margin_right", 14)
 	margin.add_theme_constant_override("margin_top", 22)
 	margin.add_theme_constant_override("margin_bottom", 14)
 	_panel_root.add_child(margin)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_layout_for_viewport):
+		vp.size_changed.connect(_layout_for_viewport)
+	call_deferred("_layout_for_viewport")
 
 	var root_vbox := VBoxContainer.new()
 	root_vbox.add_theme_constant_override("separation", 10)

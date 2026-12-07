@@ -24,7 +24,23 @@ func _ready() -> void:
 	layer = 38
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui()
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_layout_for_viewport):
+		vp.size_changed.connect(_layout_for_viewport)
+	_layout_for_viewport()
+	call_deferred("_layout_for_viewport")
 	visible = false
+
+
+func _layout_for_viewport() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vp_h := maxf(vp.get_visible_rect().size.y, 640.0)
+	if _settings_card != null:
+		_settings_card.position = Vector2(28.0, (vp_h - _settings_card.size.y) * 0.5)
+	if _confirm_card != null:
+		_confirm_card.position = Vector2(28.0, (vp_h - _confirm_card.size.y) * 0.5)
 
 
 func is_open() -> bool:

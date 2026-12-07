@@ -122,6 +122,18 @@ func _run_all() -> void:
 	_assert(hud.visible and not hub_ov.visible and not get_tree().paused, "Launching run hides Hub, shows HUD, unpauses")
 	_assert(not _has_button_with_text(hud, "[F1]"), "CombatHUD must not contain permanent [F1] button")
 
+	# 8b. Boss HP Bar Clearance (must never overlap upper arena wall)
+	RunManager.boss_hp_changed.emit("THE RUNIC CRYSTAL WARDEN", 2600.0, 2600.0, true)
+	await get_tree().create_timer(0.30, true).timeout
+	var boss_bot: float = hud._boss_container.position.y + hud._boss_container.size.y
+	var cam: Camera2D = main_inst.get_node("Camera2D")
+	var vp_h_cur: float = main_inst.get_viewport().get_visible_rect().size.y
+	var arena_top_screen: float = (Sector1Dungeon.ARENA_RECT.position.y - cam.position.y) * cam.zoom.y + vp_h_cur * 0.5
+	_assert(hud._boss_container.visible, "Boss HP bar becomes visible on boss_hp_changed")
+	_assert(arena_top_screen >= boss_bot, "Arena top wall (screen y=%.1f) must sit below Boss HP bar bottom (%.1f)" % [arena_top_screen, boss_bot])
+	RunManager.boss_hp_changed.emit("", 0.0, 1.0, false)
+	await get_tree().create_timer(0.30, true).timeout
+
 	# 9. Pause Modal with Loadout Glance + Settings access
 	RunManager.add_or_upgrade_trait("crimson_fang")
 	RunManager.add_or_upgrade_trait("deadeye_scope")
