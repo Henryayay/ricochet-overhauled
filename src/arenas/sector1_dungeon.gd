@@ -369,7 +369,26 @@ func spawn_temp_bumper(world_pos: Vector2, duration: float = 14.0) -> StaticBody
 	else:
 		add_child(bumper)
 	bumper.configure(_bumper_tex, duration)
+	_push_player_out_of_bumper(bumper.global_position, 15.0)
 	return bumper
+
+
+func _push_player_out_of_bumper(bumper_pos: Vector2, bumper_radius: float) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var p := tree.get_first_node_in_group("player")
+	if not is_instance_valid(p) or not (p is Node2D):
+		return
+	var p2d := p as Node2D
+	var min_dist := bumper_radius + 12.0 + 6.0
+	var offset := p2d.global_position - bumper_pos
+	var dist := offset.length()
+	if dist < min_dist:
+		var push_dir := offset / dist if dist > 0.001 else (ARENA_RECT.get_center() - bumper_pos).normalized()
+		if push_dir.length_squared() < 0.001:
+			push_dir = Vector2.DOWN
+		p2d.global_position = clamp_point_inside_arena(bumper_pos + push_dir * min_dist, 16.0)
 
 
 func clear_temp_bumpers() -> void:
@@ -447,6 +466,7 @@ func apply_arena_layout(layout_id: String) -> String:
 		else:
 			add_child(bumper)
 		bumper.configure(_bumper_tex, -1.0, true)
+		_push_player_out_of_bumper(clamped, 16.0)
 
 	return get_layout_display_name(layout_id)
 
@@ -615,6 +635,8 @@ class _TempBumper extends StaticBody2D:
 	var _age: float = 0.0
 	var _pulse: float = 0.0
 	var _radius: float = 15.0
+	var _visual_scale: float = 1.0
+	var _spawn_tween: Tween = null
 
 	func configure(tex: Texture2D, duration: float, is_layout: bool = false) -> void:
 		_tex = tex
@@ -633,25 +655,33 @@ class _TempBumper extends StaticBody2D:
 		shape.shape = circle
 		add_child(shape)
 
+		scale = Vector2.ONE
 		if is_inside_tree():
-			scale = Vector2(0.1, 0.1)
-			var tw := create_tween()
-			if tw != null:
-				tw.tween_property(self, "scale", Vector2(1.12, 1.12), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-				tw.tween_property(self, "scale", Vector2.ONE, 0.08)
+			_visual_scale = 0.1
+			_spawn_tween = create_tween()
+			if _spawn_tween != null:
+				_spawn_tween.tween_property(self, "_visual_scale", 1.12, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+				_spawn_tween.tween_property(self, "_visual_scale", 1.0, 0.08)
 		else:
-			scale = Vector2.ONE
+			_visual_scale = 1.0
 
 	func pulse_impact() -> void:
+		if is_instance_valid(_spawn_tween):
+			_spawn_tween.kill()
 		_pulse = 1.0
-		scale = Vector2(1.25, 1.25)
+		_visual_scale = 1.25
 		queue_redraw()
 
 	func _process(delta: float) -> void:
 		_age += delta
+		var needs_redraw := absf(_visual_scale - 1.0) > 0.002
 		if _pulse > 0.0:
 			_pulse = maxf(0.0, _pulse - delta * 5.0)
-			scale = scale.lerp(Vector2.ONE, clampf(delta * 16.0, 0.0, 1.0))
+			_visual_scale = lerpf(_visual_scale, 1.0, clampf(delta * 16.0, 0.0, 1.0))
+			if _pulse <= 0.0:
+				_visual_scale = 1.0
+			needs_redraw = true
+		if needs_redraw:
 			queue_redraw()
 		if _duration > 0.0:
 			if _age >= _duration:
@@ -661,6 +691,7 @@ class _TempBumper extends StaticBody2D:
 				modulate.a = 0.45 + 0.55 * absf(sin(_age * 14.0))
 
 	func _draw() -> void:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(_visual_scale, _visual_scale))
 		var glow_col := Color(0.98, 0.72, 0.22, 0.30 + _pulse * 0.58) if _is_layout else Color(0.28, 0.95, 1.0, 0.35 + _pulse * 0.55)
 		draw_circle(Vector2.ZERO, _radius + 3.0 + _pulse * 4.0, glow_col)
 		if _tex != null and not _is_layout:
@@ -680,6 +711,7 @@ class _TempBumper extends StaticBody2D:
 			closed.append(pts[0])
 			draw_polyline(closed, rim_col, 2.2)
 			draw_circle(Vector2.ZERO, 4.5, Color(1.0, 0.92, 0.62) if _is_layout else Color(0.85, 1.0, 1.0))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 class _CursedAltar extends Node2D:

@@ -30,6 +30,7 @@ const VAEL_MAX_SHOTS_PER_DRAG := 1
 const TORIN_MAX_SHOTS_PER_DRAG := 2
 const LAUNCH_SHOT_COOLDOWN := 0.14
 const HINT_MSG_COOLDOWN := 0.55
+const WALL_BOUNCE_FX_COOLDOWN := 0.06
 
 var hero_id: String = "kip"
 var hero_data: CharacterData = null
@@ -65,6 +66,8 @@ var _war_hall_reloaded_this_launch: bool = false
 var _phase_shimmer_cd: float = 0.0
 var _echo_timers: Array[Dictionary] = []
 var _outline_pulse_time: float = 0.0
+var _wall_bounce_fx_cd: float = 0.0
+var _launch_bounce_count: int = 0
 
 var _pointer_down: bool = false
 var _pointer_locked_until_release: bool = false
@@ -200,6 +203,8 @@ func reset_for_run(new_hero_id: String, spawn_pos: Vector2 = Vector2(180.0, 500.
 	_hint_msg_cd = 0.0
 	_war_hall_reloaded_this_launch = false
 	_phase_shimmer_cd = 0.0
+	_wall_bounce_fx_cd = 0.0
+	_launch_bounce_count = 0
 	_echo_timers.clear()
 	has_blood_shield = false
 	if MetaManager != null and MetaManager.has_method("has_blood_shield_perk"):
@@ -416,6 +421,8 @@ func _perform_launch(dir: Vector2, power_ratio: float) -> void:
 	_cruise_timer = CRUISE_DURATION
 	_recoil_window_timer = 0.0
 	_kip_bounce_streak = 0
+	_wall_bounce_fx_cd = 0.0
+	_launch_bounce_count = 0
 	_sync_shadow_phase_collision()
 
 	AudioManager.play_launch(clamped_power)
@@ -583,6 +590,8 @@ func _update_timers(delta: float, real_delta: float) -> void:
 		_hint_msg_cd = maxf(0.0, _hint_msg_cd - real_delta)
 	if _phase_shimmer_cd > 0.0:
 		_phase_shimmer_cd = maxf(0.0, _phase_shimmer_cd - real_delta)
+	if _wall_bounce_fx_cd > 0.0:
+		_wall_bounce_fx_cd = maxf(0.0, _wall_bounce_fx_cd - real_delta)
 	if invuln_timer > 0.0:
 		invuln_timer = maxf(0.0, invuln_timer - real_delta)
 	if _overdrive_timer > 0.0:
@@ -686,35 +695,47 @@ func _move_and_bounce(delta: float) -> void:
 				# Cleanly sliced through Swarmer! Keep remaining motion unchanged!
 				remaining_motion = remainder
 			else:
-				remaining_motion = remainder.bounce(normal)
+				remaining_motion = remainder.bounce(normal) if remainder.dot(normal) < 0.0 else remainder
 		else:
 			_handle_wall_collision(collider, hit_pos, normal)
-			remaining_motion = remainder.bounce(normal)
+			remaining_motion = remainder.bounce(normal) if remainder.dot(normal) < 0.0 else remainder
 
 
 func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2) -> void:
 	var prev_speed := velocity.length()
-	var reflected := velocity.bounce(normal)
+	var reflected := velocity.bounce(normal) if velocity.dot(normal) < 0.0 else velocity
 	var dir := _clamp_anti_stall(reflected.normalized())
+	var can_trigger_fx := (_wall_bounce_fx_cd <= 0.0)
 
 	var overclock_lv := RunManager.get_trait_level("overclock_capacitor")
 	if RunManager.has_fusion("chrono_surge"):
 		overclock_lv = maxi(overclock_lv, 3)
-	var oc_bonus: float = [0.0, 0.06, 0.10, 0.14][clampi(overclock_lv, 0, 3)]
 
-	# Kip passive: Express Lane (+5%/bounce up to +15%)
-	var kip_bonus := 0.0
-	if hero_id == "kip":
-		_kip_bounce_streak = mini(_kip_bounce_streak + 1, 3)
-		kip_bonus = float(_kip_bounce_streak) * 0.05
+	var retention := minf(hero_data.wall_bounce_retention, 0.90)
+	if can_trigger_fx:
+		_launch_bounce_count += 1
+		var oc_bonus: float = [0.0, 0.06, 0.10, 0.14][clampi(overclock_lv, 0, 3)]
 
-	var retention_passive := 0.0
-	if RunManager != null and RunManager.has_method("get_bounce_retention_bonus"):
-		retention_passive = float(RunManager.call("get_bounce_retention_bonus"))
-	var retention := clampf(hero_data.wall_bounce_retention + oc_bonus + kip_bonus + retention_passive, 0.80, 1.04)
+		# Kip passive: Express Lane (+5%/bounce up to +15%)
+		var kip_bonus := 0.0
+		if hero_id == "kip":
+			_kip_bounce_streak = mini(_kip_bounce_streak + 1, 3)
+			kip_bonus = float(_kip_bounce_streak) * 0.05
+
+		var retention_passive := 0.0
+		if RunManager != null and RunManager.has_method("get_bounce_retention_bonus"):
+			retention_passive = float(RunManager.call("get_bounce_retention_bonus"))
+		retention = clampf(hero_data.wall_bounce_retention + oc_bonus + kip_bonus + retention_passive, 0.80, 1.04)
+		if _launch_bounce_count > 5:
+			retention = maxf(0.55, retention - 0.06 * float(_launch_bounce_count - 5))
+
 	var max_allowed_speed := hero_data.max_launch_speed * (1.16 if overclock_lv > 0 else 1.08)
-	var new_speed := clampf(prev_speed * retention, 95.0, max_allowed_speed)
-	velocity = dir * new_speed
+	var new_speed := clampf(prev_speed * retention, 0.0, max_allowed_speed)
+	velocity = dir * new_speed if new_speed > 14.0 else Vector2.ZERO
+
+	if not can_trigger_fx:
+		return
+	_wall_bounce_fx_cd = WALL_BOUNCE_FX_COOLDOWN
 
 	var max_tier := RunManager.get_max_charge_tier()
 	charge_tier = mini(charge_tier + 1, max_tier)
@@ -804,16 +825,20 @@ func _handle_enemy_collision(enemy: Node2D, hit_pos: Vector2, normal: Vector2) -
 
 		# Live Bumper enemy (Rune Totem): bounces firmly + grants Charge Tier!
 		if is_bumper:
-			var reflected := _clamp_anti_stall(velocity.bounce(normal).normalized())
-			velocity = reflected * clampf(speed * 0.96, 220.0, hero_data.max_launch_speed * 1.10)
-			add_charge_tier(1)
-			if enemy.has_method("trigger_bumper_flash"):
-				enemy.call("trigger_bumper_flash")
-			AudioManager.play_bounce(charge_tier)
-			VFXManager.trigger_hitstop(0.024)
-			VFXManager.add_camera_shake(0.24, -normal)
-			_set_pose_override("wall_squish", 0.055)
-			wall_bounced.emit(hit_pos, normal, charge_tier, false)
+			var raw_refl := velocity.bounce(normal) if velocity.dot(normal) < 0.0 else velocity
+			var reflected := _clamp_anti_stall(raw_refl.normalized())
+			var bumper_spd := clampf(speed * 0.96, 0.0, hero_data.max_launch_speed * 1.10)
+			velocity = reflected * bumper_spd if bumper_spd > 14.0 else Vector2.ZERO
+			if _wall_bounce_fx_cd <= 0.0:
+				_wall_bounce_fx_cd = WALL_BOUNCE_FX_COOLDOWN
+				add_charge_tier(1)
+				if enemy.has_method("trigger_bumper_flash"):
+					enemy.call("trigger_bumper_flash")
+				AudioManager.play_bounce(charge_tier)
+				VFXManager.trigger_hitstop(0.024)
+				VFXManager.add_camera_shake(0.24, -normal)
+				_set_pose_override("wall_squish", 0.055)
+				wall_bounced.emit(hit_pos, normal, charge_tier, false)
 			return false
 
 		# Heavies / Shield Knights / Bosses: firm controlled bounce!
@@ -826,13 +851,16 @@ func _handle_enemy_collision(enemy: Node2D, hit_pos: Vector2, normal: Vector2) -
 
 	# Below RAM speed: Bumper still bounces safely, normal enemies hurt player!
 	if is_bumper:
-		var bounce_dir := _clamp_anti_stall(velocity.bounce(normal).normalized())
+		var raw_low_refl := velocity.bounce(normal) if velocity.dot(normal) < 0.0 else velocity
+		var bounce_dir := _clamp_anti_stall(raw_low_refl.normalized())
 		velocity = bounce_dir * maxf(speed, 190.0)
-		add_charge_tier(1)
-		if enemy.has_method("trigger_bumper_flash"):
-			enemy.call("trigger_bumper_flash")
-		AudioManager.play_bounce(charge_tier)
-		wall_bounced.emit(hit_pos, normal, charge_tier, false)
+		if _wall_bounce_fx_cd <= 0.0:
+			_wall_bounce_fx_cd = WALL_BOUNCE_FX_COOLDOWN
+			add_charge_tier(1)
+			if enemy.has_method("trigger_bumper_flash"):
+				enemy.call("trigger_bumper_flash")
+			AudioManager.play_bounce(charge_tier)
+			wall_bounced.emit(hit_pos, normal, charge_tier, false)
 		return false
 
 	var c_dmg: int = int(enemy.get("contact_damage")) if enemy.get("contact_damage") != null else 1
