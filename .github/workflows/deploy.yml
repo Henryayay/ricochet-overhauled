@@ -89,14 +89,13 @@ jobs:
 
           idx = Path("build/web/index.html")
           html = idx.read_text(encoding="utf-8")
-          if "viewport-fit=cover" not in html:
-              html = re.sub(
-                  r'(<meta\s+name="viewport"\s+content="[^"]*)(")',
-                  r'\1, viewport-fit=cover\2',
-                  html,
-                  count=1,
-              )
-              idx.write_text(html, encoding="utf-8")
+          html = re.sub(
+              r'(<meta\s+name="viewport"\s+content="(?:(?!viewport-fit)[^"])*)(")',
+              r'\1, viewport-fit=cover\2',
+              html,
+              count=1,
+          )
+          idx.write_text(html, encoding="utf-8")
           PY
           touch build/web/.nojekyll
           ls -lh build/web
