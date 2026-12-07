@@ -14,6 +14,8 @@ const UITheme := preload("res://src/ui/dark_fantasy_theme.gd")
 var _root: Control
 var _ember_bg: _EmberBackdrop
 var _content_vbox: VBoxContainer
+var _top_sp: Control
+var _bot_sp: Control
 var _progress_pill: PanelContainer
 var _progress_lbl: Label
 var _play_btn: Button
@@ -47,10 +49,11 @@ class _EmberBackdrop extends Control:
 			return
 		var dt := clampf(delta, 0.0, 0.05)
 		_t += dt
+		var h := size.y if size.y > 1.0 else 640.0
 		for e in _embers:
 			e["y"] = float(e["y"]) - float(e["vy"]) * dt
 			if float(e["y"]) < -12.0:
-				e["y"] = 652.0
+				e["y"] = h + 12.0
 				e["x"] = _rng.randf_range(14.0, 346.0)
 		queue_redraw()
 
@@ -66,7 +69,7 @@ class _EmberBackdrop extends Control:
 			draw_circle(Vector2(w * 0.5, h + 30.0), r_bot, Color(0.32, 0.10, 0.05, 0.065 - float(g_idx) * 0.011))
 
 		# Subtle concentric glow halos behind title crest
-		var crest_c := Vector2(w * 0.5, 214.0)
+		var crest_c := Vector2(w * 0.5, h * 0.335)
 		var pulse := 0.5 + 0.5 * sin(_t * 1.9)
 		for i in range(4):
 			var r := 48.0 + float(i) * 34.0 + pulse * 4.0
@@ -95,7 +98,7 @@ class _EmberBackdrop extends Control:
 
 		# Subtle ricochet trajectory hairline accent
 		draw_line(
-			Vector2(28.0, 290.0),
+			Vector2(28.0, crest_c.y + 76.0),
 			crest_c + Vector2(-24.0, -34.0),
 			Color(0.33, 0.84, 0.95, 0.08),
 			1.0,
@@ -103,7 +106,7 @@ class _EmberBackdrop extends Control:
 		)
 		draw_line(
 			crest_c + Vector2(-24.0, -34.0),
-			Vector2(w - 28.0, 152.0),
+			Vector2(w - 28.0, crest_c.y - 62.0),
 			Color(0.91, 0.74, 0.33, 0.10),
 			1.0,
 			true
@@ -124,6 +127,11 @@ func _ready() -> void:
 	layer = 36
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui()
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_layout_for_viewport):
+		vp.size_changed.connect(_layout_for_viewport)
+	_layout_for_viewport()
+	call_deferred("_layout_for_viewport")
 	refresh_meta_display()
 
 
@@ -193,10 +201,10 @@ func _build_ui() -> void:
 	_root.add_child(_content_vbox)
 
 	# Upper visual spacer
-	var top_sp := Control.new()
-	top_sp.custom_minimum_size = Vector2(0, 146)
-	top_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_content_vbox.add_child(top_sp)
+	_top_sp = Control.new()
+	_top_sp.custom_minimum_size = Vector2(0, 146)
+	_top_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content_vbox.add_child(_top_sp)
 
 	# Bold Pixelated Arcade Title Lockup (no tagline clutter)
 	var title_box := VBoxContainer.new()
@@ -299,7 +307,18 @@ func _build_ui() -> void:
 	menu_vbox.add_child(_reset_btn)
 
 	# Bottom breathing room
-	var bot_sp := Control.new()
-	bot_sp.custom_minimum_size = Vector2(0, 62)
-	bot_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_content_vbox.add_child(bot_sp)
+	_bot_sp = Control.new()
+	_bot_sp.custom_minimum_size = Vector2(0, 62)
+	_bot_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content_vbox.add_child(_bot_sp)
+
+
+func _layout_for_viewport() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var insets := UITheme.get_safe_insets(vp)
+	if _top_sp != null:
+		_top_sp.custom_minimum_size = Vector2(0.0, 146.0 + insets.x)
+	if _bot_sp != null:
+		_bot_sp.custom_minimum_size = Vector2(0.0, 62.0 + insets.y)

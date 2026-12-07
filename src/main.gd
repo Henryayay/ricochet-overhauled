@@ -9,6 +9,7 @@ const PLAYER_START_POS := Vector2(180.0, 490.0)
 const FOCUS_FADE_SPEED := 12.5 # ~80ms smooth fade-in / fade-out
 const HUB_OVERLAY_SCRIPT := preload("res://src/ui/hub_overlay.gd")
 const SETTINGS_OVERLAY_SCRIPT := preload("res://src/ui/settings_overlay.gd")
+const UITheme := preload("res://src/ui/dark_fantasy_theme.gd")
 
 @onready var camera: Camera2D = $Camera2D
 @onready var arena: Node2D = $Sector1Dungeon
@@ -32,6 +33,8 @@ var _is_paused_manual: bool = false
 var _is_summary_open: bool = false
 var _vignette_intensity: float = 0.0
 var _last_ticks_usec: int = 0
+var _boss_bar_active: bool = false
+var _cam_frame_tween: Tween = null
 
 
 func _ready() -> void:
@@ -103,6 +106,15 @@ func _ready() -> void:
 		RunManager.run_ended.connect(_on_run_ended)
 	if not RunManager.debug_command.is_connected(_on_debug_command):
 		RunManager.debug_command.connect(_on_debug_command)
+	if not RunManager.boss_hp_changed.is_connected(_on_boss_hp_changed_cam):
+		RunManager.boss_hp_changed.connect(_on_boss_hp_changed_cam)
+
+	# 7b. Responsive portrait viewport expansion & camera framing (fills tall mobile screens, keeps Boss HP bar clear of arena)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_on_viewport_size_changed):
+		vp.size_changed.connect(_on_viewport_size_changed)
+	_sync_responsive_viewport(false)
+	call_deferred("_sync_responsive_viewport", false)
 
 	# 8. Boot cleanly onto Front Page
 	_return_to_title()
@@ -399,4 +411,86 @@ func _clear_arena_entities() -> void:
 			child.queue_free()
 	if trait_engine != null:
 		trait_engine.reset()
+	_boss_bar_active = false
 	RunManager.boss_hp_changed.emit("", 0.0, 1.0, false)
+	_update_camera_framing(false)
+
+
+func _on_viewport_size_changed() -> void:
+	_sync_responsive_viewport(false)
+
+
+func _on_boss_hp_changed_cam(_boss_name: String, _current_hp: float, _max_hp: float, active: bool) -> void:
+	if _boss_bar_active == active:
+		return
+	_boss_bar_active = active
+	_update_camera_framing(true)
+
+
+func _sync_responsive_viewport(animate_cam: bool = false) -> void:
+	var root_win := get_tree().root
+	if root_win != null:
+		var win_sz := DisplayServer.window_get_size()
+		if win_sz.x > 0 and win_sz.y > 0:
+			var aspect := float(win_sz.y) / float(win_sz.x)
+			var desired_aspect: Window.ContentScaleAspect = Window.CONTENT_SCALE_ASPECT_EXPAND if aspect > (640.0 / 360.0) + 0.005 else Window.CONTENT_SCALE_ASPECT_KEEP
+			if root_win.content_scale_aspect != desired_aspect:
+				root_win.content_scale_aspect = desired_aspect
+	_update_camera_framing(animate_cam)
+
+
+func _update_camera_framing(animate: bool = false) -> void:
+	if camera == null:
+		return
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vp_h := maxf(vp.get_visible_rect().size.y, 640.0)
+	var insets := UITheme.get_safe_insets(vp)
+	var top_in := insets.x
+	var bot_in := insets.y
+
+	const ARENA_H := 560.0
+	const ARENA_CENTER_Y := 324.0
+	var top_clear_normal := top_in + 44.0
+	var top_clear_boss := top_in + 74.0
+	var bot_clear := vp_h - bot_in - 32.0
+
+	var target_zoom := 1.0
+	var target_cam_y := 320.0
+
+	if bot_clear - top_clear_boss >= ARENA_H:
+		# Tall phone screen: arena fits 1:1 completely below the Boss HP bar lane
+		var target_center_y := (top_clear_boss + bot_clear) * 0.5
+		target_cam_y = ARENA_CENTER_Y - (target_center_y - vp_h * 0.5)
+	elif _boss_bar_active:
+		# 9:16 screen during Boss fight: subtle camera pull-back so Boss HP bar never overlaps the top wall
+		var avail_h := maxf(bot_clear - top_clear_boss, 420.0)
+		target_zoom = clampf(avail_h / ARENA_H, 0.86, 1.0)
+		var target_center_y := (top_clear_boss + bot_clear) * 0.5
+		target_cam_y = ARENA_CENTER_Y - (target_center_y - vp_h * 0.5) / target_zoom
+	elif top_in <= 0.5 and bot_in <= 0.5 and absf(vp_h - 640.0) <= 1.0:
+		target_zoom = 1.0
+		target_cam_y = 320.0
+	else:
+		var avail_h := maxf(bot_clear - top_clear_normal, 420.0)
+		target_zoom = minf(1.0, clampf(avail_h / ARENA_H, 0.86, 1.0))
+		var target_center_y := (top_clear_normal + bot_clear) * 0.5
+		target_cam_y = ARENA_CENTER_Y - (target_center_y - vp_h * 0.5) / target_zoom
+
+	var target_pos := Vector2(180.0, target_cam_y)
+	var target_zoom_v := Vector2(target_zoom, target_zoom)
+
+	if _cam_frame_tween != null and _cam_frame_tween.is_valid():
+		_cam_frame_tween.kill()
+
+	if not animate or not is_inside_tree():
+		camera.position = target_pos
+		camera.zoom = target_zoom_v
+		return
+
+	_cam_frame_tween = create_tween()
+	_cam_frame_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_cam_frame_tween.set_parallel(true)
+	_cam_frame_tween.tween_property(camera, "position", target_pos, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_cam_frame_tween.tween_property(camera, "zoom", target_zoom_v, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)

@@ -23,6 +23,12 @@ const BOT_BAR_H := 52.0
 const CONTENT_H := 640.0 - TOP_BAR_H - BOT_BAR_H # 550.0
 
 var _root: Control
+var _top_safe_bg: ColorRect
+var _top_bar: PanelContainer
+var _bot_bar: PanelContainer
+var _bot_safe_bg: ColorRect
+var _tab_heroes: Control
+var _tab_codex: Control
 var _shards_lbl: Label
 var _bp_lbl: Label
 var _best_lbl: Label
@@ -100,6 +106,11 @@ func _ready() -> void:
 	if _selected_hero_id != "kip" and _selected_hero_id != "bramble":
 		_selected_hero_id = "kip"
 	_build_ui()
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_layout_for_viewport):
+		vp.size_changed.connect(_layout_for_viewport)
+	_layout_for_viewport()
+	call_deferred("_layout_for_viewport")
 	visible = false
 	if _root != null:
 		_root.visible = false
@@ -112,6 +123,7 @@ func open_hub(initial_tab: int = 0) -> void:
 	if _selected_hero_id != "kip" and _selected_hero_id != "bramble":
 		_selected_hero_id = "kip"
 	refresh_all()
+	_layout_for_viewport()
 	visible = true
 	if _root != null:
 		_root.visible = true
@@ -193,10 +205,19 @@ func _build_ui() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	_root.add_child(bg)
 
+	# 0. Top Safe-Area Backdrop Extension
+	_top_safe_bg = ColorRect.new()
+	_top_safe_bg.position = Vector2.ZERO
+	_top_safe_bg.size = Vector2(VIEW_W, 0.0)
+	_top_safe_bg.color = UITheme.SURFACE_BAR
+	_top_safe_bg.visible = false
+	_top_safe_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_top_safe_bg)
+
 	# 1. Persistent Slim Top Bar (y = 0..38)
 	_build_top_bar(_root)
 
-	# 2. Clipped Horizontal Sliding Viewport (y = 38..588, size = 360x550)
+	# 2. Clipped Horizontal Sliding Viewport (dynamically fills tall mobile viewports)
 	_slide_clip = Control.new()
 	_slide_clip.position = Vector2(0, TOP_BAR_H)
 	_slide_clip.size = Vector2(VIEW_W, CONTENT_H)
@@ -209,12 +230,12 @@ func _build_ui() -> void:
 	_slide_clip.add_child(_slide_track)
 
 	# Tab 0: Heroes / Embark
-	var tab_heroes := _build_heroes_tab()
-	tab_heroes.position = Vector2(0, 0)
-	tab_heroes.size = Vector2(VIEW_W, CONTENT_H)
-	_slide_track.add_child(tab_heroes)
+	_tab_heroes = _build_heroes_tab()
+	_tab_heroes.position = Vector2(0, 0)
+	_tab_heroes.size = Vector2(VIEW_W, CONTENT_H)
+	_slide_track.add_child(_tab_heroes)
 
-	# Tab 1: Sanctuary (Full-Bleed 360x550)
+	# Tab 1: Sanctuary (Full-Bleed)
 	sanctuary_view = SANCTUARY_SCRIPT.new()
 	sanctuary_view.name = "SanctuaryView"
 	sanctuary_view.position = Vector2(VIEW_W, 0)
@@ -227,25 +248,67 @@ func _build_ui() -> void:
 	_slide_track.add_child(sanctuary_view)
 
 	# Tab 2: Codex
-	var tab_codex := _build_codex_tab()
-	tab_codex.position = Vector2(VIEW_W * 2.0, 0)
-	tab_codex.size = Vector2(VIEW_W, CONTENT_H)
-	_slide_track.add_child(tab_codex)
+	_tab_codex = _build_codex_tab()
+	_tab_codex.position = Vector2(VIEW_W * 2.0, 0)
+	_tab_codex.size = Vector2(VIEW_W, CONTENT_H)
+	_slide_track.add_child(_tab_codex)
 
-	# 3. Persistent Slim Bottom Navigation Bar (y = 588..640)
+	# 3. Persistent Slim Bottom Navigation Bar + Bottom Safe-Area Extension
 	_build_bottom_nav(_root)
+
+	_bot_safe_bg = ColorRect.new()
+	_bot_safe_bg.position = Vector2(0.0, 640.0)
+	_bot_safe_bg.size = Vector2(VIEW_W, 0.0)
+	_bot_safe_bg.color = UITheme.SURFACE_BAR
+	_bot_safe_bg.visible = false
+	_bot_safe_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_bot_safe_bg)
+
+
+func _layout_for_viewport() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vp_h := maxf(vp.get_visible_rect().size.y, 640.0)
+	var insets := UITheme.get_safe_insets(vp)
+	var top_in := insets.x
+	var bot_in := insets.y
+	var content_h := maxf(vp_h - top_in - bot_in - TOP_BAR_H - BOT_BAR_H, 420.0)
+
+	if _top_safe_bg != null:
+		_top_safe_bg.visible = top_in > 0.5
+		_top_safe_bg.size = Vector2(VIEW_W, top_in)
+	if _top_bar != null:
+		_top_bar.position = Vector2(0.0, top_in)
+	if _slide_clip != null:
+		_slide_clip.position = Vector2(0.0, top_in + TOP_BAR_H)
+		_slide_clip.size = Vector2(VIEW_W, content_h)
+	if _slide_track != null:
+		_slide_track.size = Vector2(VIEW_W * 3.0, content_h)
+	if _tab_heroes != null:
+		_tab_heroes.size = Vector2(VIEW_W, content_h)
+	if sanctuary_view != null:
+		sanctuary_view.size = Vector2(VIEW_W, content_h)
+	if _tab_codex != null:
+		_tab_codex.size = Vector2(VIEW_W, content_h)
+	if _bot_bar != null:
+		_bot_bar.position = Vector2(0.0, top_in + TOP_BAR_H + content_h)
+	if _bot_safe_bg != null:
+		_bot_safe_bg.visible = bot_in > 0.5
+		_bot_safe_bg.position = Vector2(0.0, top_in + TOP_BAR_H + content_h + BOT_BAR_H)
+		_bot_safe_bg.size = Vector2(VIEW_W, bot_in + 4.0)
 
 
 func _build_top_bar(parent: Control) -> void:
-	var bar := PanelContainer.new()
-	bar.position = Vector2(0, 0)
-	bar.size = Vector2(VIEW_W, TOP_BAR_H)
-	UITheme.apply_surface_style(bar, "bar_top", 0, 8, 4)
-	parent.add_child(bar)
+	_top_bar = PanelContainer.new()
+	_top_bar.position = Vector2(0, 0)
+	_top_bar.size = Vector2(VIEW_W, TOP_BAR_H)
+	UITheme.apply_surface_style(_top_bar, "bar_top", 0, 8, 4)
+	parent.add_child(_top_bar)
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
-	bar.add_child(row)
+	_top_bar.add_child(row)
 
 	var back_btn := Button.new()
 	back_btn.text = "‹"
@@ -480,15 +543,15 @@ func _build_codex_tab() -> Control:
 
 
 func _build_bottom_nav(parent: Control) -> void:
-	var bar := PanelContainer.new()
-	bar.position = Vector2(0, TOP_BAR_H + CONTENT_H)
-	bar.size = Vector2(VIEW_W, BOT_BAR_H)
-	UITheme.apply_surface_style(bar, "bar_bottom", 0, 0, 0)
-	parent.add_child(bar)
+	_bot_bar = PanelContainer.new()
+	_bot_bar.position = Vector2(0, TOP_BAR_H + CONTENT_H)
+	_bot_bar.size = Vector2(VIEW_W, BOT_BAR_H)
+	UITheme.apply_surface_style(_bot_bar, "bar_bottom", 0, 0, 0)
+	parent.add_child(_bot_bar)
 
 	var nav_holder := Control.new()
 	nav_holder.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bar.add_child(nav_holder)
+	_bot_bar.add_child(nav_holder)
 
 	# Animated gold active top indicator bar
 	_nav_indicator = ColorRect.new()

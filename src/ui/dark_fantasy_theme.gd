@@ -1116,3 +1116,33 @@ static func animate_stagger_children(
 		tw.tween_property(c, "scale", Vector2.ONE, duration).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		idx += 1
 	var _unused := y_offset
+
+
+## Returns Vector2(top_inset, bottom_inset) in logical viewport pixels for notched/tall mobile displays.
+static func get_safe_insets(vp: Viewport) -> Vector2:
+	if vp == null:
+		return Vector2.ZERO
+	var vp_h := vp.get_visible_rect().size.y
+	if vp_h <= 1.0:
+		return Vector2.ZERO
+	if OS.has_feature("web"):
+		var raw: Variant = JavaScriptBridge.eval("window.__ricochetSafeArea ? window.__ricochetSafeArea() : '0,0,0'")
+		if raw is String:
+			var parts := (raw as String).split(",")
+			if parts.size() >= 3:
+				var sat := float(parts[0])
+				var sab := float(parts[1])
+				var inner_h := float(parts[2])
+				if inner_h > 1.0:
+					var scale_y := vp_h / inner_h
+					return Vector2(clampf(sat * scale_y, 0.0, 72.0), clampf(sab * scale_y, 0.0, 48.0))
+		return Vector2.ZERO
+	if OS.has_feature("ios") or OS.has_feature("android"):
+		var win_sz := DisplayServer.window_get_size()
+		var safe := DisplayServer.get_display_safe_area()
+		if win_sz.y > 0 and safe.size.y > 0:
+			var scale_y := vp_h / float(win_sz.y)
+			var top_px := maxf(0.0, float(safe.position.y)) * scale_y
+			var bot_px := maxf(0.0, float(win_sz.y - (safe.position.y + safe.size.y))) * scale_y
+			return Vector2(clampf(top_px, 0.0, 72.0), clampf(bot_px, 0.0, 48.0))
+	return Vector2.ZERO

@@ -19,6 +19,9 @@ const VIEWPORT_W := 360.0
 const VIEWPORT_H := 640.0
 
 var _root: Control
+var _top_safe_bg: ColorRect
+var _xp_bg: ColorRect
+var _header: Panel
 var _xp_fill: ColorRect
 var _xp_tween: Tween = null
 
@@ -164,6 +167,11 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui()
 	_connect_signals()
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_layout_for_viewport):
+		vp.size_changed.connect(_layout_for_viewport)
+	_layout_for_viewport()
+	call_deferred("_layout_for_viewport")
 	refresh_all()
 
 
@@ -174,28 +182,37 @@ func _build_ui() -> void:
 	_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(_root)
 
+	# 0. Top Safe-Area Backdrop Extension (behind iOS status bar / Dynamic Island)
+	_top_safe_bg = ColorRect.new()
+	_top_safe_bg.position = Vector2(0, 0)
+	_top_safe_bg.size = Vector2(VIEWPORT_W, 0)
+	_top_safe_bg.color = UITheme.SURFACE_BAR
+	_top_safe_bg.visible = false
+	_top_safe_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_top_safe_bg)
+
 	# 1. Slim 3px Full-Width Amber XP Bar with subtle track slot (y = 0..3)
-	var xp_bg := ColorRect.new()
-	xp_bg.position = Vector2(0, 0)
-	xp_bg.size = Vector2(VIEWPORT_W, 3)
-	xp_bg.color = Color(0.11, 0.10, 0.16, 0.98)
-	xp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(xp_bg)
+	_xp_bg = ColorRect.new()
+	_xp_bg.position = Vector2(0, 0)
+	_xp_bg.size = Vector2(VIEWPORT_W, 3)
+	_xp_bg.color = Color(0.11, 0.10, 0.16, 0.98)
+	_xp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_xp_bg)
 
 	_xp_fill = ColorRect.new()
 	_xp_fill.position = Vector2(0, 0)
 	_xp_fill.size = Vector2(0, 3)
 	_xp_fill.color = UITheme.GOLD_BRIGHT
 	_xp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	xp_bg.add_child(_xp_fill)
+	_xp_bg.add_child(_xp_fill)
 
 	# 2. Sleek Translucent Top Header Strip (y = 3..39)
-	var header := Panel.new()
-	header.position = Vector2(0, 3)
-	header.size = Vector2(VIEWPORT_W, 36)
-	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.apply_surface_style(header, "bar_top", 0, 0, 0)
-	_root.add_child(header)
+	_header = Panel.new()
+	_header.position = Vector2(0, 3)
+	_header.size = Vector2(VIEWPORT_W, 36)
+	_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.apply_surface_style(_header, "bar_top", 0, 0, 0)
+	_root.add_child(_header)
 
 	# Left: HP Hearts + Level
 	var left_box := VBoxContainer.new()
@@ -203,7 +220,7 @@ func _build_ui() -> void:
 	left_box.size = Vector2(114, 30)
 	left_box.add_theme_constant_override("separation", 1)
 	left_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(left_box)
+	_header.add_child(left_box)
 
 	_hearts_widget = HeartsBarWidget.new()
 	left_box.add_child(_hearts_widget)
@@ -221,7 +238,7 @@ func _build_ui() -> void:
 	center_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	center_box.add_theme_constant_override("separation", 4)
 	center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(center_box)
+	_header.add_child(center_box)
 
 	_wave_icon = WaveBadgeIcon.new()
 	_wave_icon.visible = false
@@ -240,7 +257,7 @@ func _build_ui() -> void:
 	right_box.alignment = BoxContainer.ALIGNMENT_END
 	right_box.add_theme_constant_override("separation", 5)
 	right_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_child(right_box)
+	_header.add_child(right_box)
 
 	right_box.add_child(UITheme.make_currency_icon("shard", 13))
 
@@ -260,17 +277,17 @@ func _build_ui() -> void:
 	)
 	right_box.add_child(_pause_btn)
 
-	# 3. Sleek Translucent Crimson Boss HP Bar (y = 44..82)
+	# 3. Compact Translucent Crimson Boss HP Bar (28px tall, sits in dedicated header lane above arena)
 	_boss_container = PanelContainer.new()
-	_boss_container.position = Vector2(16, 44)
-	_boss_container.size = Vector2(328, 38)
+	_boss_container.position = Vector2(16, 42)
+	_boss_container.size = Vector2(328, 28)
 	_boss_container.visible = false
 	_boss_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UITheme.apply_surface_style(_boss_container, "crimson", 10, 12, 6, UITheme.CRIMSON)
+	UITheme.apply_surface_style(_boss_container, "crimson", 8, 10, 4, UITheme.CRIMSON)
 	_root.add_child(_boss_container)
 
 	var boss_vbox := VBoxContainer.new()
-	boss_vbox.add_theme_constant_override("separation", 4)
+	boss_vbox.add_theme_constant_override("separation", 3)
 	boss_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_container.add_child(boss_vbox)
 
@@ -281,7 +298,7 @@ func _build_ui() -> void:
 	_boss_name_label = Label.new()
 	_boss_name_label.text = "THE RUNIC CRYSTAL WARDEN"
 	_boss_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.apply_ui_label(_boss_name_label, 10, UITheme.GOLD_BRIGHT, true)
+	UITheme.apply_ui_label(_boss_name_label, 9, UITheme.GOLD_BRIGHT, true)
 	_boss_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_top.add_child(_boss_name_label)
 
@@ -292,7 +309,7 @@ func _build_ui() -> void:
 	boss_top.add_child(_boss_hp_text)
 
 	var bar_track := Control.new()
-	bar_track.custom_minimum_size = Vector2(304, 6)
+	bar_track.custom_minimum_size = Vector2(308, 5)
 	bar_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_vbox.add_child(bar_track)
 
@@ -304,14 +321,14 @@ func _build_ui() -> void:
 
 	_boss_hp_fill = ColorRect.new()
 	_boss_hp_fill.position = Vector2(0, 0)
-	_boss_hp_fill.size = Vector2(304, 6)
+	_boss_hp_fill.size = Vector2(308, 5)
 	_boss_hp_fill.color = UITheme.CRIMSON
 	_boss_hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_track.add_child(_boss_hp_fill)
 
 	var notch := ColorRect.new()
-	notch.position = Vector2(151, -1)
-	notch.size = Vector2(2, 8)
+	notch.position = Vector2(153, -1)
+	notch.size = Vector2(2, 7)
 	notch.color = UITheme.GOLD_BRIGHT
 	notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_track.add_child(notch)
@@ -650,9 +667,39 @@ func _on_boss_hp_changed(boss_name: String, current_hp: float, max_hp: float, ac
 	_boss_name_label.text = boss_name.to_upper()
 	var clamped_hp := maxf(current_hp, 0.0)
 	var ratio := clampf(clamped_hp / maxf(max_hp, 1.0), 0.0, 1.0)
-	_boss_hp_fill.size.x = 304.0 * ratio
+	_boss_hp_fill.size.x = 308.0 * ratio
 	_boss_hp_fill.color = UITheme.CRIMSON if ratio > 0.5 else UITheme.EMBER_BRIGHT
 	_boss_hp_text.text = "%d / %d" % [int(ceilf(clamped_hp)), int(ceilf(max_hp))]
+
+
+func _layout_for_viewport() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vp_h := maxf(vp.get_visible_rect().size.y, VIEWPORT_H)
+	var insets := UITheme.get_safe_insets(vp)
+	var top_in := insets.x
+	var bot_in := insets.y
+
+	if _top_safe_bg != null:
+		_top_safe_bg.visible = top_in > 0.5
+		_top_safe_bg.size = Vector2(VIEWPORT_W, top_in)
+	if _xp_bg != null:
+		_xp_bg.position = Vector2(0.0, top_in)
+	if _header != null:
+		_header.position = Vector2(0.0, top_in + 3.0)
+	if _boss_container != null:
+		_boss_container.position = Vector2(16.0, top_in + 42.0)
+	if _floor_toast_panel != null:
+		_floor_toast_panel.position = Vector2(34.0, top_in + 42.0)
+	if _traits_row != null:
+		_traits_row.position = Vector2(8.0, vp_h - bot_in - 27.0)
+	if _fusions_row != null:
+		_fusions_row.position = Vector2(240.0, vp_h - bot_in - 27.0)
+	if _hint_panel != null:
+		_hint_panel.position = Vector2(24.0, vp_h - bot_in - 82.0)
+	if _pause_card != null:
+		_pause_card.position = Vector2(32.0, maxf(top_in + 20.0, (vp_h - _pause_card.size.y) * 0.5))
 
 
 func _on_floor_modifiers_changed(_wave: int, layout_name: String, theme_name: String, event_id: String, event_title: String) -> void:

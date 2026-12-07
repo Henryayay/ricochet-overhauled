@@ -546,22 +546,29 @@ func spawn_cursed_altar(world_pos: Vector2, entities_root: Node = null) -> Node2
 
 
 func _draw() -> void:
-	# 1. Outer weathered dark crypt masonry backdrop
+	# 1. Outer weathered dark crypt masonry backdrop (oversized to seamlessly cover tall phone screens & boss framing)
+	var bg_rect := Rect2(-128.0, -256.0, 616.0, 1152.0)
 	if _wall_tex != null:
+		var wall_pts := PackedVector2Array([
+			bg_rect.position,
+			Vector2(bg_rect.end.x, bg_rect.position.y),
+			bg_rect.end,
+			Vector2(bg_rect.position.x, bg_rect.end.y),
+		])
 		var wall_uv := PackedVector2Array([
-			Vector2(0.0, 0.0),
-			Vector2(360.0 / 32.0, 0.0),
-			Vector2(360.0 / 32.0, 640.0 / 32.0),
-			Vector2(0.0, 640.0 / 32.0),
+			wall_pts[0] / 32.0,
+			wall_pts[1] / 32.0,
+			wall_pts[2] / 32.0,
+			wall_pts[3] / 32.0,
 		])
 		draw_polygon(
-			PackedVector2Array([Vector2(0, 0), Vector2(360, 0), Vector2(360, 640), Vector2(0, 640)]),
+			wall_pts,
 			PackedColorArray([Color(0.76, 0.72, 0.68, 1.0)]),
 			wall_uv,
 			_wall_tex
 		)
 	else:
-		draw_rect(Rect2(0, 0, 360, 640), Color(0.07, 0.065, 0.075, 1.0))
+		draw_rect(bg_rect, Color(0.07, 0.065, 0.075, 1.0))
 
 	# 2. Chamfered octagonal weathered stone floor
 	if _arena_poly.size() >= 8:
