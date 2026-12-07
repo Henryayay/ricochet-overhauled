@@ -23,6 +23,7 @@ const VOID_TETHER_CD := 0.16
 const HEMOPYRE_ENEMY_CD := 0.95
 const FROST_SHATTER_ENEMY_CD := 1.50
 const CRUSH_ENEMY_CD := 0.55
+const MAX_TRANSIENT_RINGS := 18
 
 const ASTRAL_LINE_DURATION := 1.05
 const ASTRAL_LINE_TICK := 0.35
@@ -440,7 +441,7 @@ func _on_wall_bounced(hit_pos: Vector2, normal: Vector2, charge_tier: int, _was_
 	var void_lv := _rune_level("void_tether")
 	if void_lv > 0:
 		var pull_center := _clamp_to_arena(hit_pos + n * 24.0, 22.0)
-		_apply_void_tether(pull_center, void_lv, charge_tier)
+		_try_void_tether(pull_center, void_lv, charge_tier)
 
 	# Tier-2 Apex Hybrid: Tempest of Ruin -> Twin aimed ricochet Storm Lances along reflected bank angle!
 	if _has_fusion("tempest_of_ruin"):
@@ -1328,6 +1329,8 @@ func _add_transient_ring(pos: Vector2, max_radius: float, color: Color, duration
 		"duration": duration,
 		"inward": inward,
 	})
+	while _transient_rings.size() > MAX_TRANSIENT_RINGS:
+		_transient_rings.pop_front()
 	if is_instance_valid(_vfx_drawer):
 		_vfx_drawer.queue_redraw()
 
