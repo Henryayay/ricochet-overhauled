@@ -2,6 +2,8 @@ extends Node
 
 const DAMAGE_NUMBER_PATH := "res://src/vfx/damage_number.gd"
 const SHOCKWAVE_RING_PATH := "res://src/entities/player/weapons/shockwave_ring.gd"
+const MAX_ACTIVE_DAMAGE_NUMBERS := 20
+const MAX_ACTIVE_BURSTS := 22
 
 var camera: Camera2D = null
 var base_time_scale: float = 1.0
@@ -17,6 +19,8 @@ var _rng := RandomNumberGenerator.new()
 var _damage_number_script: Script = null
 var _shockwave_ring_script: Script = null
 var _recent_popups: Array[Dictionary] = []
+var _active_damage_numbers: Array[Node] = []
+var _active_bursts: Array[Node] = []
 
 
 func _ready() -> void:
@@ -107,9 +111,16 @@ func spawn_damage_number(world_pos: Vector2, text: String, color: Color = Color.
 			stack_count += 1
 	_recent_popups.append({"pos": world_pos, "t": now_ms})
 	var y_stagger := -8.0 - float(mini(stack_count, 4)) * 13.0
+	_prune_active_list(_active_damage_numbers)
+	while _active_damage_numbers.size() >= MAX_ACTIVE_DAMAGE_NUMBERS:
+		var oldest: Node = _active_damage_numbers.pop_front()
+		if is_instance_valid(oldest):
+			oldest.queue_free()
+
 	var node: Node2D = _damage_number_script.new()
 	node.global_position = world_pos + Vector2(_rng.randf_range(-5.0, 5.0), y_stagger)
 	_get_vfx_parent().add_child(node)
+	_active_damage_numbers.append(node)
 	if node.has_method("setup"):
 		node.setup(text, color, is_crit)
 
@@ -122,11 +133,24 @@ func spawn_burst(
 	dir: Vector2 = Vector2.ZERO,
 	spread_deg: float = 360.0
 ) -> void:
+	_prune_active_list(_active_bursts)
+	while _active_bursts.size() >= MAX_ACTIVE_BURSTS:
+		var oldest_b: Node = _active_bursts.pop_front()
+		if is_instance_valid(oldest_b):
+			oldest_b.queue_free()
+
 	var burst := _PixelBurstNode.new()
 	burst.global_position = world_pos
 	burst.z_index = 45
-	burst.configure(color, count, speed, dir, spread_deg)
+	burst.configure(color, mini(count, 16), speed, dir, spread_deg, _rng)
 	_get_vfx_parent().add_child(burst)
+	_active_bursts.append(burst)
+
+
+func _prune_active_list(list: Array[Node]) -> void:
+	for i in range(list.size() - 1, -1, -1):
+		if not is_instance_valid(list[i]) or list[i].is_queued_for_deletion():
+			list.remove_at(i)
 
 
 func spawn_shockwave_ring(
@@ -150,30 +174,35 @@ func spawn_shockwave_ring(
 
 
 class _PixelBurstNode extends Node2D:
-	var _particles: Array[Dictionary] = []
+	var _pos: PackedVector2Array = PackedVector2Array()
+	var _vel: PackedVector2Array = PackedVector2Array()
+	var _size: PackedFloat32Array = PackedFloat32Array()
+	var _life: PackedFloat32Array = PackedFloat32Array()
+	var _spark: PackedByteArray = PackedByteArray()
 	var _age: float = 0.0
 	var _lifetime: float = 0.40
 	var _color: Color = Color.WHITE
 
-	func configure(color: Color, count: int, speed: float, dir: Vector2, spread_deg: float) -> void:
+	func configure(color: Color, count: int, speed: float, dir: Vector2, spread_deg: float, rng: RandomNumberGenerator) -> void:
 		_color = color
-		var rng := RandomNumberGenerator.new()
-		rng.randomize()
+		var n := maxi(count, 1)
+		_pos.resize(n)
+		_vel.resize(n)
+		_size.resize(n)
+		_life.resize(n)
+		_spark.resize(n)
 		var base_angle := dir.angle() if dir.length_squared() > 0.001 else 0.0
 		var half_spread := deg_to_rad(spread_deg * 0.5)
 		var full_circle := dir.length_squared() <= 0.001 or spread_deg >= 359.0
-		for i in range(maxi(count, 1)):
+		for i in range(n):
 			var angle := rng.randf_range(0.0, TAU) if full_circle else base_angle + rng.randf_range(-half_spread, half_spread)
 			var is_spark := (i % 2 == 0)
 			var spd := speed * (rng.randf_range(0.75, 1.45) if is_spark else rng.randf_range(0.35, 1.05))
-			var sz := rng.randf_range(1.8, 3.2) if is_spark else rng.randf_range(2.4, 4.8)
-			_particles.append({
-				"pos": Vector2.ZERO,
-				"vel": Vector2.from_angle(angle) * spd,
-				"size": sz,
-				"life": rng.randf_range(0.16, 0.38),
-				"spark": is_spark,
-			})
+			_pos[i] = Vector2.ZERO
+			_vel[i] = Vector2.from_angle(angle) * spd
+			_size[i] = rng.randf_range(1.8, 3.2) if is_spark else rng.randf_range(2.4, 4.8)
+			_life[i] = rng.randf_range(0.16, 0.38)
+			_spark[i] = 1 if is_spark else 0
 		_lifetime = 0.40
 
 	func _process(delta: float) -> void:
@@ -181,10 +210,13 @@ class _PixelBurstNode extends Node2D:
 		if _age >= _lifetime:
 			queue_free()
 			return
-		for p in _particles:
-			p["pos"] = p["pos"] + p["vel"] * delta
-			var drag := 5.2 if bool(p["spark"]) else 7.2
-			p["vel"] = p["vel"] * maxf(0.0, 1.0 - delta * drag)
+		var n := _pos.size()
+		var drag_spark := maxf(0.0, 1.0 - delta * 5.2)
+		var drag_chunk := maxf(0.0, 1.0 - delta * 7.2)
+		for i in range(n):
+			var v := _vel[i]
+			_pos[i] = _pos[i] + v * delta
+			_vel[i] = v * (drag_spark if _spark[i] != 0 else drag_chunk)
 		queue_redraw()
 
 	func _draw() -> void:
@@ -192,21 +224,21 @@ class _PixelBurstNode extends Node2D:
 		if _age < 0.055:
 			var ft := 1.0 - (_age / 0.055)
 			draw_circle(Vector2.ZERO, 9.0 * ft, Color(1.0, 0.92, 0.74, 0.65 * ft))
-		for p in _particles:
-			var life: float = p["life"]
+		var n := _pos.size()
+		for i in range(n):
+			var life: float = _life[i]
 			if _age >= life:
 				continue
 			var t := 1.0 - (_age / life)
-			var pos: Vector2 = p["pos"]
-			var vel: Vector2 = p["vel"]
+			var pos: Vector2 = _pos[i]
+			var vel: Vector2 = _vel[i]
 			var col := _color
 			col.a = clampf(t * 1.2, 0.0, 1.0)
-			if bool(p["spark"]) and vel.length_squared() > 900.0:
-				# High-contrast steel/ember directional spark streak
+			if _spark[i] != 0 and vel.length_squared() > 900.0:
 				var tail := pos - vel.normalized() * clampf(vel.length() * 0.042, 3.0, 12.0) * t
 				draw_line(tail, pos, Color(1.0, 0.94, 0.80, col.a * 0.9), 1.6)
 				draw_line(tail, pos, col, 1.2)
 			else:
-				var sz: float = p["size"] * maxf(0.4, t)
+				var sz: float = _size[i] * maxf(0.4, t)
 				draw_rect(Rect2(pos - Vector2(sz * 0.5 + 0.5, sz * 0.5 + 0.5), Vector2(sz + 1.0, sz + 1.0)), Color(0.04, 0.03, 0.03, col.a * 0.7))
 				draw_rect(Rect2(pos - Vector2(sz * 0.5, sz * 0.5), Vector2(sz, sz)), col)

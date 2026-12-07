@@ -43,7 +43,7 @@ class _EmberBackdrop extends Control:
 			})
 
 	func _process(delta: float) -> void:
-		if not visible:
+		if not is_visible_in_tree():
 			return
 		var dt := clampf(delta, 0.0, 0.05)
 		_t += dt
@@ -130,6 +130,9 @@ func _ready() -> void:
 func show_title() -> void:
 	refresh_meta_display()
 	visible = true
+	if _root != null:
+		_root.visible = true
+	set_process(true)
 	if _content_vbox != null:
 		_content_vbox.modulate.a = 0.0
 		var tw := create_tween()
@@ -139,6 +142,9 @@ func show_title() -> void:
 
 func hide_title() -> void:
 	visible = false
+	if _root != null:
+		_root.visible = false
+	set_process(false)
 
 
 func refresh_meta_display() -> void:

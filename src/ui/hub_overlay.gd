@@ -101,6 +101,10 @@ func _ready() -> void:
 		_selected_hero_id = "kip"
 	_build_ui()
 	visible = false
+	if _root != null:
+		_root.visible = false
+	if _spotlight_bg != null:
+		_spotlight_bg.set_process(false)
 
 
 func open_hub(initial_tab: int = 0) -> void:
@@ -109,6 +113,8 @@ func open_hub(initial_tab: int = 0) -> void:
 		_selected_hero_id = "kip"
 	refresh_all()
 	visible = true
+	if _root != null:
+		_root.visible = true
 	switch_tab(clampi(initial_tab, 0, 2), false)
 	if _root != null:
 		_root.modulate.a = 0.0
@@ -119,6 +125,10 @@ func open_hub(initial_tab: int = 0) -> void:
 
 func close_hub() -> void:
 	visible = false
+	if _root != null:
+		_root.visible = false
+	if _spotlight_bg != null:
+		_spotlight_bg.set_process(false)
 	if sanctuary_view != null:
 		sanctuary_view.deactivate_view()
 
@@ -132,9 +142,14 @@ func switch_tab(tab_idx: int, animate: bool = true) -> void:
 	_active_tab = target
 	_refresh_nav_styles()
 
-	if target == 1 and sanctuary_view != null:
-		sanctuary_view.activate_view()
-	elif target == 2:
+	if _spotlight_bg != null:
+		_spotlight_bg.set_process(visible and target == 0)
+	if sanctuary_view != null:
+		if target == 1:
+			sanctuary_view.activate_view()
+		else:
+			sanctuary_view.deactivate_view()
+	if target == 2:
 		_rebuild_codex()
 	elif target == 0:
 		_refresh_hero_spotlight()

@@ -10,6 +10,8 @@ var _age: float = 0.0
 var _lifetime: float = 0.62
 var _velocity: Vector2 = Vector2(0.0, -48.0)
 var _last_ticks_usec: int = 0
+var _font_size: int = 9
+var _draw_pos: Vector2 = Vector2.ZERO
 
 
 func setup(text: String, color: Color = Color.WHITE, is_crit: bool = false) -> void:
@@ -18,8 +20,15 @@ func setup(text: String, color: Color = Color.WHITE, is_crit: bool = false) -> v
 	_is_crit = is_crit
 	_lifetime = 0.78 if is_crit else 0.58
 	_velocity = Vector2(randf_range(-16.0, 16.0), -64.0 if is_crit else -46.0)
+	_font_size = 12 if is_crit else 9
 	z_index = 60
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	scale = Vector2.ONE
+	modulate = Color.WHITE
+	var font := UITheme.get_pixel_bold_font()
+	if font != null:
+		var text_size := font.get_string_size(_text, HORIZONTAL_ALIGNMENT_CENTER, -1, _font_size)
+		_draw_pos = Vector2(-text_size.x * 0.5, text_size.y * 0.25)
 	_last_ticks_usec = Time.get_ticks_usec()
 	queue_redraw()
 
@@ -37,22 +46,18 @@ func _process(_delta: float) -> void:
 		return
 	position += _velocity * real_delta
 	_velocity.y = lerpf(_velocity.y, 12.0, clampf(real_delta * 4.5, 0.0, 1.0))
-	queue_redraw()
+
+	# Animate pop & fade via Node2D transform/modulate instead of rasterizing new font sizes each frame!
+	var t := clampf(_age / _lifetime, 0.0, 1.0)
+	var pop := 1.0 + sin(minf(t * 5.0, 1.0) * PI) * (0.32 if _is_crit else 0.16)
+	scale = Vector2(pop, pop)
+	modulate.a = clampf((1.0 - t) * 2.2, 0.0, 1.0)
 
 
 func _draw() -> void:
 	var font := UITheme.get_pixel_bold_font()
 	if font == null:
 		return
-	var t := clampf(_age / _lifetime, 0.0, 1.0)
-	var pop := 1.0 + sin(minf(t * 5.0, 1.0) * PI) * (0.32 if _is_crit else 0.16)
-	var font_size := int(roundf((12.0 if _is_crit else 9.0) * pop))
-	var alpha := clampf((1.0 - t) * 2.2, 0.0, 1.0)
-	var text_size := font.get_string_size(_text, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size)
-	var draw_pos := Vector2(-text_size.x * 0.5, text_size.y * 0.25)
-
-	var outline_col := Color(0.03, 0.02, 0.04, alpha)
-	draw_string_outline(font, draw_pos, _text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, outline_col)
-	var main_col := _color
-	main_col.a = alpha
-	draw_string(font, draw_pos, _text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, main_col)
+	var outline_col := Color(0.03, 0.02, 0.04, 1.0)
+	draw_string_outline(font, _draw_pos, _text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_size, 3, outline_col)
+	draw_string(font, _draw_pos, _text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_size, _color)

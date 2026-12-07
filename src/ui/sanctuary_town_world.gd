@@ -90,6 +90,13 @@ var drag_hover_cell: Vector2i = Vector2i(-1, -1)
 var drag_tex: Texture2D = null
 
 var _rng := RandomNumberGenerator.new()
+var _sim_active: bool = false
+var _last_ground_sig: String = ""
+
+
+func set_simulation_active(active: bool) -> void:
+	_sim_active = active
+	set_process(active)
 
 
 func _ready() -> void:
@@ -122,7 +129,7 @@ func _ready() -> void:
 			_fountain_frames.append(ft)
 
 	_init_ambient_life()
-	rebuild_town()
+	set_process(_sim_active)
 
 
 func _init_ambient_life() -> void:
@@ -169,6 +176,8 @@ func _init_ambient_life() -> void:
 
 
 func _process(delta: float) -> void:
+	if not _sim_active:
+		return
 	_anim_time += delta
 	var cur_z := camera.zoom.x
 	if absf(cur_z - _target_zoom) > 0.002:
@@ -344,7 +353,10 @@ func rebuild_town() -> void:
 	_sway_trees.clear()
 	_fountain_spr = null
 
-	_bake_ground_texture()
+	var ground_sig := _compute_ground_signature()
+	if _ground_tex == null or ground_sig != _last_ground_sig:
+		_last_ground_sig = ground_sig
+		_bake_ground_texture()
 	_rebuild_scenery()
 
 	for key in MetaManager.town_buildings.keys():
@@ -387,6 +399,12 @@ func rebuild_town() -> void:
 	queue_redraw()
 	if _overlay_layer != null:
 		_overlay_layer.queue_redraw()
+
+
+func _compute_ground_signature() -> String:
+	var bkeys: Array = MetaManager.town_buildings.keys()
+	bkeys.sort()
+	return "%d|%d|%s" % [MetaManager.get_unlocked_tile_count(), MetaManager.unlocked_zones.size(), ",".join(bkeys)]
 
 
 func _spatial_hash(sx: int, sy: int, salt: int = 0) -> int:

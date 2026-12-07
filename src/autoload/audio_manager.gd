@@ -7,6 +7,17 @@ const PENTATONIC_PITCHES: Array[float] = [1.0, 1.122, 1.335, 1.498]
 var _players: Array[AudioStreamPlayer] = []
 var _next_player_idx: int = 0
 var _streams: Dictionary = {}
+var _last_play_msec: Dictionary = {}
+
+const THROTTLED_SFX_MSEC := {
+	"hit": 35,
+	"crit": 35,
+	"bounce": 30,
+	"bounce_chime": 45,
+	"pickup_xp": 35,
+	"pickup_shard": 35,
+	"graze": 45,
+}
 
 var _sfx_bus_idx: int = -1
 var _sfx_volume_linear: float = 1.0
@@ -79,6 +90,13 @@ func get_sfx_volume() -> float:
 func _play_stream(key: String, volume_db: float = -4.0, pitch_scale: float = 1.0) -> void:
 	if not _streams.has(key) or _players.is_empty():
 		return
+	var min_gap: int = int(THROTTLED_SFX_MSEC.get(key, 0))
+	if min_gap > 0:
+		var now_ms := Time.get_ticks_msec()
+		var last_ms: int = int(_last_play_msec.get(key, -9999))
+		if now_ms - last_ms < min_gap:
+			return
+		_last_play_msec[key] = now_ms
 	var player: AudioStreamPlayer = _players[_next_player_idx]
 	_next_player_idx = (_next_player_idx + 1) % _players.size()
 	player.stream = _streams[key]

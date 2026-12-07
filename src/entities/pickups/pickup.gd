@@ -16,6 +16,9 @@ var _bob_phase: float = 0.0
 var _sprite: Sprite2D = null
 var _player_ref: Node2D = null
 
+static var _sprite_lib_script: Script = null
+static var _fallback_tex_cache: Dictionary = {}
+
 
 static func spawn_into(parent: Node, world_pos: Vector2, p_kind: String, p_value: float = 10.0) -> Pickup:
 	if parent == null:
@@ -60,19 +63,22 @@ func _build_collision() -> void:
 func _build_visuals() -> void:
 	_sprite = Sprite2D.new()
 	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	if ResourceLoader.exists("res://src/resources/sprite_library.gd"):
-		var lib: Script = load("res://src/resources/sprite_library.gd")
-		if lib != null:
-			var tex: Variant = lib.call("get_pickup_texture", kind)
-			if tex is Texture2D:
-				_sprite.texture = tex
+	if _sprite_lib_script == null and ResourceLoader.exists("res://src/resources/sprite_library.gd"):
+		_sprite_lib_script = load("res://src/resources/sprite_library.gd")
+	if _sprite_lib_script != null:
+		var tex: Variant = _sprite_lib_script.call("get_pickup_texture", kind)
+		if tex is Texture2D:
+			_sprite.texture = tex
 	if _sprite.texture == null:
 		_sprite.texture = _make_fallback_texture()
 	add_child(_sprite)
 	z_index = 4 if kind == "fusion_core" else 2
+	queue_redraw()
 
 
 func _make_fallback_texture() -> Texture2D:
+	if _fallback_tex_cache.has(kind):
+		return _fallback_tex_cache[kind] as Texture2D
 	var sz := 16 if kind == "fusion_core" else 10
 	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
 	var col := _get_accent_color()
@@ -87,7 +93,9 @@ func _make_fallback_texture() -> Texture2D:
 				img.set_pixel(x, y, col)
 			elif d <= rad + 1.0:
 				img.set_pixel(x, y, Color(0.04, 0.05, 0.08, 1.0))
-	return ImageTexture.create_from_image(img)
+	var tex := ImageTexture.create_from_image(img)
+	_fallback_tex_cache[kind] = tex
+	return tex
 
 
 func _get_accent_color() -> Color:
@@ -157,7 +165,8 @@ func _physics_process(delta: float) -> void:
 			var pulse := 1.0 + 0.12 * sin(_age * 7.0)
 			_sprite.scale = Vector2(pulse, pulse)
 
-	queue_redraw()
+	if kind == "fusion_core":
+		queue_redraw()
 
 
 func _draw() -> void:
