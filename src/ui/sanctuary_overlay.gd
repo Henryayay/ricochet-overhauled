@@ -89,6 +89,7 @@ func activate_view() -> void:
 	if _sub_viewport != null:
 		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	if _town_world != null:
+		_town_world.set_simulation_active(true)
 		_town_world.reset_camera()
 		_town_world.rebuild_town()
 	refresh_all()
@@ -100,6 +101,8 @@ func deactivate_view() -> void:
 	_drag_mode = "none"
 	if _sub_viewport != null:
 		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _town_world != null:
+		_town_world.set_simulation_active(false)
 
 
 func get_viewport_rect_size() -> Vector2:
@@ -162,7 +165,7 @@ func _build_ui() -> void:
 	_sub_viewport.size = Vector2i(360, 550)
 	_sub_viewport.handle_input_locally = false
 	_sub_viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
-	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_vp_container.add_child(_sub_viewport)
 
 	_town_world = TOWN_WORLD_SCRIPT.new()

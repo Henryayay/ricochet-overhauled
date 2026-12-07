@@ -68,7 +68,10 @@ var _entities_root: Node = null
 var _player_ref: Node2D = null
 var _sprite: AnimatedSprite2D = null
 var _overlay: EnemyOverlayDrawer = null
-var _flash_material: ShaderMaterial = null
+
+static var _sprite_lib_script: Script = null
+static var _shared_flash_material: ShaderMaterial = null
+static var _flash_material_checked: bool = false
 
 var _knockback_vel: Vector2 = Vector2.ZERO
 var _hit_flash_timer: float = 0.0
@@ -199,25 +202,26 @@ func _build_visuals() -> void:
 	_sprite = AnimatedSprite2D.new()
 	_sprite.name = "AnimatedSprite2D"
 	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	if ResourceLoader.exists("res://src/resources/sprite_library.gd"):
-		var lib: Script = load("res://src/resources/sprite_library.gd")
-		if lib != null:
-			var frames: Variant = lib.call("get_enemy_frames", enemy_id)
-			if frames is SpriteFrames:
-				_sprite.sprite_frames = frames
-				if frames.has_animation("idle"):
-					_sprite.play("idle")
+	if _sprite_lib_script == null and ResourceLoader.exists("res://src/resources/sprite_library.gd"):
+		_sprite_lib_script = load("res://src/resources/sprite_library.gd")
+	if _sprite_lib_script != null:
+		var frames: Variant = _sprite_lib_script.call("get_enemy_frames", enemy_id)
+		if frames is SpriteFrames:
+			_sprite.sprite_frames = frames
+			if frames.has_animation("idle"):
+				_sprite.play("idle")
 	if _sprite.sprite_frames == null:
 		_sprite.sprite_frames = _make_fallback_frames()
 		_sprite.play("idle")
 
-	if ResourceLoader.exists("res://src/vfx/hit_flash.gdshader"):
-		var shader := load("res://src/vfx/hit_flash.gdshader")
-		if shader is Shader:
-			_flash_material = ShaderMaterial.new()
-			_flash_material.shader = shader
-			_set_flash_amount(0.0)
-			_sprite.material = _flash_material
+	if not _flash_material_checked:
+		_flash_material_checked = true
+		if ResourceLoader.exists("res://src/vfx/hit_flash.gdshader"):
+			var shader := load("res://src/vfx/hit_flash.gdshader")
+			if shader is Shader:
+				_shared_flash_material = ShaderMaterial.new()
+				_shared_flash_material.shader = shader
+				_shared_flash_material.set_shader_parameter("flash_amount", 1.0)
 
 	add_child(_sprite)
 
@@ -250,9 +254,13 @@ func _make_fallback_frames() -> SpriteFrames:
 
 
 func _set_flash_amount(val: float) -> void:
-	if _flash_material == null:
+	if _sprite == null:
 		return
-	_flash_material.set_shader_parameter("flash_amount", val)
+	if val > 0.5 and _shared_flash_material != null:
+		if _sprite.material != _shared_flash_material:
+			_sprite.material = _shared_flash_material
+	elif _sprite.material != null:
+		_sprite.material = null
 
 
 func _physics_process(delta: float) -> void:

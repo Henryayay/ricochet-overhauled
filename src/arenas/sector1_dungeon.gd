@@ -17,6 +17,11 @@ var _arena_poly: PackedVector2Array = PackedVector2Array()
 var _wall_flashes: Array[Dictionary] = []
 var _floor_scorches: Array[Dictionary] = []
 var _torch_time: float = 0.0
+var _fx_redraw_accum: float = 0.0
+var _decal_redraw_accum: float = 0.0
+var _decal_layer: _ArenaDecalLayer = null
+var _fx_layer: _ArenaFxLayer = null
+var _closed_arena_poly: PackedVector2Array = PackedVector2Array()
 
 var _floor_tex: Texture2D = null
 var _wall_tex: Texture2D = null
@@ -31,8 +36,19 @@ func _ready() -> void:
 	texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	_rng.randomize()
 	_arena_poly = get_arena_polygon()
+	_closed_arena_poly = _arena_poly.duplicate()
+	if not _closed_arena_poly.is_empty():
+		_closed_arena_poly.append(_arena_poly[0])
 	_load_tile_textures()
 	_build_walls()
+	_decal_layer = _ArenaDecalLayer.new()
+	_decal_layer.name = "DecalLayer"
+	_decal_layer.owner_arena = self
+	add_child(_decal_layer)
+	_fx_layer = _ArenaFxLayer.new()
+	_fx_layer.name = "DynamicFxLayer"
+	_fx_layer.owner_arena = self
+	add_child(_fx_layer)
 	_bumpers_root = get_node_or_null("TempBumpers")
 	if _bumpers_root == null:
 		_bumpers_root = Node2D.new()
@@ -49,6 +65,10 @@ func _ready() -> void:
 		_event_props_root.name = "EventProps"
 		add_child(_event_props_root)
 	queue_redraw()
+	if _decal_layer != null:
+		_decal_layer.queue_redraw()
+	if _fx_layer != null:
+		_fx_layer.queue_redraw()
 
 
 static func get_arena_polygon() -> PackedVector2Array:
@@ -114,21 +134,47 @@ func _build_walls() -> void:
 
 func _process(delta: float) -> void:
 	_torch_time += delta
+	var had_flashes := not _wall_flashes.is_empty()
 	for i in range(_wall_flashes.size() - 1, -1, -1):
 		var f: Dictionary = _wall_flashes[i]
 		f["life"] = float(f["life"]) - delta
 		if float(f["life"]) <= 0.0:
 			_wall_flashes.remove_at(i)
+
+	var decals_animating := false
 	for i in range(_floor_scorches.size() - 1, -1, -1):
 		var sc: Dictionary = _floor_scorches[i]
-		sc["age"] = float(sc.get("age", 0.0)) + delta
+		var age: float = float(sc.get("age", 0.0))
+		if age < 6.0:
+			sc["age"] = minf(6.0, age + delta)
+			decals_animating = true
 		if bool(sc.get("fading", false)):
+			decals_animating = true
 			var fa := float(sc.get("fade_alpha", 1.0)) - delta * 0.85
 			if fa <= 0.0:
 				_floor_scorches.remove_at(i)
 			else:
 				sc["fade_alpha"] = fa
-	queue_redraw()
+
+	if decals_animating:
+		_decal_redraw_accum += delta
+		if _decal_redraw_accum >= 0.10:
+			_decal_redraw_accum = 0.0
+			if _decal_layer != null:
+				_decal_layer.queue_redraw()
+	else:
+		_decal_redraw_accum = 0.0
+
+	if had_flashes or not _wall_flashes.is_empty():
+		_fx_redraw_accum = 0.0
+		if _fx_layer != null:
+			_fx_layer.queue_redraw()
+	else:
+		_fx_redraw_accum += delta
+		if _fx_redraw_accum >= 0.05:
+			_fx_redraw_accum = 0.0
+			if _fx_layer != null:
+				_fx_layer.queue_redraw()
 
 
 func _is_organic_blood_tint(tint: Color) -> bool:
@@ -238,22 +284,23 @@ func add_floor_scorch(
 		"fade_alpha": 1.0,
 	})
 
-	# Cap active non-fading stains at 36 per room; gently fade oldest when cap exceeded
+	# Cap active non-fading stains at 24 per room; gently fade oldest when cap exceeded
 	var active_count := 0
 	for sc in _floor_scorches:
 		if not bool(sc.get("fading", false)):
 			active_count += 1
-	if active_count > 36:
-		var to_fade := active_count - 36
+	if active_count > 24:
+		var to_fade := active_count - 24
 		for sc in _floor_scorches:
 			if to_fade <= 0:
 				break
 			if not bool(sc.get("fading", false)):
 				sc["fading"] = true
 				to_fade -= 1
-	while _floor_scorches.size() > 44:
+	while _floor_scorches.size() > 30:
 		_floor_scorches.remove_at(0)
-	queue_redraw()
+	if _decal_layer != null:
+		_decal_layer.queue_redraw()
 
 
 func flash_wall_impact(world_pos: Vector2, normal: Vector2, color: Color = Color(0.98, 0.62, 0.22)) -> void:
@@ -267,7 +314,10 @@ func flash_wall_impact(world_pos: Vector2, normal: Vector2, color: Color = Color
 		"life": 0.30,
 		"max_life": 0.30,
 	})
-	queue_redraw()
+	if _wall_flashes.size() > 16:
+		_wall_flashes.remove_at(0)
+	if _fx_layer != null:
+		_fx_layer.queue_redraw()
 
 
 func is_point_inside_arena(world_pos: Vector2, margin: float = 0.0) -> bool:
@@ -393,6 +443,11 @@ func _push_player_out_of_bumper(bumper_pos: Vector2, bumper_radius: float) -> vo
 
 func clear_temp_bumpers() -> void:
 	_floor_scorches.clear()
+	_wall_flashes.clear()
+	if _decal_layer != null:
+		_decal_layer.queue_redraw()
+	if _fx_layer != null:
+		_fx_layer.queue_redraw()
 	if _bumpers_root == null:
 		return
 	for child in _bumpers_root.get_children():
@@ -403,18 +458,23 @@ func clear_floor_props() -> void:
 	_layout_bumper_positions.clear()
 	_cursed_altar_pos = Vector2(-999.0, -999.0)
 	_blood_moon_active = false
+	_floor_scorches.clear()
 	if _layout_bumpers_root != null:
 		for child in _layout_bumpers_root.get_children():
 			child.queue_free()
 	if _event_props_root != null:
 		for child in _event_props_root.get_children():
 			child.queue_free()
-	queue_redraw()
+	if _decal_layer != null:
+		_decal_layer.queue_redraw()
+	if _fx_layer != null:
+		_fx_layer.queue_redraw()
 
 
 func set_blood_moon_active(active: bool) -> void:
 	_blood_moon_active = active
-	queue_redraw()
+	if _fx_layer != null:
+		_fx_layer.queue_redraw()
 
 
 func get_layout_display_name(layout_id: String) -> String:
@@ -521,60 +581,72 @@ func _draw() -> void:
 		draw_line(center + Vector2(-66, 0), center + Vector2(66, 0), Color(0.35, 0.28, 0.22, 0.12), 1.0)
 		draw_line(center + Vector2(0, -66), center + Vector2(0, 66), Color(0.35, 0.28, 0.22, 0.12), 1.0)
 
-		# Realistic pixel-snapped coagulated blood stains & construct ash scorches
-		for sc in _floor_scorches:
-			var age: float = float(sc.get("age", 0.0))
-			var fade_a: float = clampf(float(sc.get("fade_alpha", 1.0)), 0.0, 1.0)
-			var dry_t: float = clampf(age / 6.0, 0.0, 1.0)
-			var is_blood: bool = bool(sc.get("is_blood", true))
-			var pool_list: Array = sc.get("pool", [])
-			var spray_list: Array = sc.get("spray", [])
-			var sheen_list: Array = sc.get("sheen", [])
+		# 5. Heavy iron & weathered stone beveled perimeter rim (static)
+		if _closed_arena_poly.size() >= 9:
+			draw_polyline(_closed_arena_poly, Color(0.03, 0.025, 0.03, 0.98), 8.0)
+			draw_polyline(_closed_arena_poly, Color(0.24, 0.22, 0.23, 1.0), 4.5)
+			draw_polyline(_closed_arena_poly, Color(0.46, 0.38, 0.32, 0.72), 1.5)
 
-			if is_blood:
-				# Smoothly dry & darken over 6s: vivid wet arterial crimson -> clearly legible dried rust-crimson blood on stone
-				var deep_col := Color(0.42, 0.045, 0.062, 0.92).lerp(Color(0.20, 0.036, 0.044, 0.82), dry_t)
-				var core_col := Color(0.64, 0.082, 0.108, 0.94).lerp(Color(0.29, 0.050, 0.060, 0.86), dry_t)
-				var drop_col := Color(0.56, 0.072, 0.095, 0.90).lerp(Color(0.25, 0.044, 0.054, 0.78), dry_t)
-				var sheen_col := Color(0.84, 0.16, 0.20, lerpf(0.84, 0.14, dry_t) * fade_a)
-				deep_col.a *= fade_a
-				core_col.a *= fade_a
-				drop_col.a *= fade_a
 
-				for entry in pool_list:
-					var rect: Rect2 = entry["rect"]
-					var shade: int = int(entry.get("shade", 1))
-					draw_rect(rect, deep_col if shade == 0 else core_col)
-				for entry in spray_list:
-					var srect: Rect2 = entry["rect"]
-					var d_alpha := lerpf(1.0, 0.72, float(entry.get("t", 0.0)))
-					var c := drop_col
-					c.a *= d_alpha
-					draw_rect(srect, c)
-				if sheen_col.a > 0.02:
-					for hrect in sheen_list:
-						draw_rect(hrect, sheen_col)
-			else:
-				# Dark ash / soot scorch for constructs (Rune Totem / Crystal Warden)
-				var soot_deep := Color(0.055, 0.050, 0.060, 0.80).lerp(Color(0.035, 0.032, 0.040, 0.64), dry_t)
-				var soot_core := Color(0.130, 0.115, 0.110, 0.72).lerp(Color(0.075, 0.070, 0.078, 0.56), dry_t)
-				var scol: Color = sc.get("col", Color(0.45, 0.42, 0.38))
-				var dust_col := Color(scol.r * 0.45, scol.g * 0.40, scol.b * 0.36, lerpf(0.58, 0.10, dry_t) * fade_a)
-				soot_deep.a *= fade_a
-				soot_core.a *= fade_a
+func _draw_decals(canvas: Node2D) -> void:
+	if _floor_scorches.is_empty():
+		return
+	# Realistic pixel-snapped coagulated blood stains & construct ash scorches
+	for sc in _floor_scorches:
+		var age: float = float(sc.get("age", 0.0))
+		var fade_a: float = clampf(float(sc.get("fade_alpha", 1.0)), 0.0, 1.0)
+		var dry_t: float = clampf(age / 6.0, 0.0, 1.0)
+		var is_blood: bool = bool(sc.get("is_blood", true))
+		var pool_list: Array = sc.get("pool", [])
+		var spray_list: Array = sc.get("spray", [])
+		var sheen_list: Array = sc.get("sheen", [])
 
-				for entry in pool_list:
-					var rect: Rect2 = entry["rect"]
-					var shade: int = int(entry.get("shade", 1))
-					draw_rect(rect, soot_deep if shade == 0 else soot_core)
-				for entry in spray_list:
-					var srect: Rect2 = entry["rect"]
-					draw_rect(srect, soot_core)
-				if dust_col.a > 0.02:
-					for hrect in sheen_list:
-						draw_rect(hrect, dust_col)
+		if is_blood:
+			var deep_col := Color(0.42, 0.045, 0.062, 0.92).lerp(Color(0.20, 0.036, 0.044, 0.82), dry_t)
+			var core_col := Color(0.64, 0.082, 0.108, 0.94).lerp(Color(0.29, 0.050, 0.060, 0.86), dry_t)
+			var drop_col := Color(0.56, 0.072, 0.095, 0.90).lerp(Color(0.25, 0.044, 0.054, 0.78), dry_t)
+			var sheen_col := Color(0.84, 0.16, 0.20, lerpf(0.84, 0.14, dry_t) * fade_a)
+			deep_col.a *= fade_a
+			core_col.a *= fade_a
+			drop_col.a *= fade_a
 
-		# 4. Warm flickering torchlight pools cast from the 4 chamfered wall braziers
+			for entry in pool_list:
+				var rect: Rect2 = entry["rect"]
+				var shade: int = int(entry.get("shade", 1))
+				canvas.draw_rect(rect, deep_col if shade == 0 else core_col)
+			for entry in spray_list:
+				var srect: Rect2 = entry["rect"]
+				var d_alpha := lerpf(1.0, 0.72, float(entry.get("t", 0.0)))
+				var c := drop_col
+				c.a *= d_alpha
+				canvas.draw_rect(srect, c)
+			if sheen_col.a > 0.02:
+				for hrect in sheen_list:
+					canvas.draw_rect(hrect, sheen_col)
+		else:
+			var soot_deep := Color(0.055, 0.050, 0.060, 0.80).lerp(Color(0.035, 0.032, 0.040, 0.64), dry_t)
+			var soot_core := Color(0.130, 0.115, 0.110, 0.72).lerp(Color(0.075, 0.070, 0.078, 0.56), dry_t)
+			var scol: Color = sc.get("col", Color(0.45, 0.42, 0.38))
+			var dust_col := Color(scol.r * 0.45, scol.g * 0.40, scol.b * 0.36, lerpf(0.58, 0.10, dry_t) * fade_a)
+			soot_deep.a *= fade_a
+			soot_core.a *= fade_a
+
+			for entry in pool_list:
+				var rect: Rect2 = entry["rect"]
+				var shade: int = int(entry.get("shade", 1))
+				canvas.draw_rect(rect, soot_deep if shade == 0 else soot_core)
+			for entry in spray_list:
+				var srect: Rect2 = entry["rect"]
+				canvas.draw_rect(srect, soot_core)
+			if dust_col.a > 0.02:
+				for hrect in sheen_list:
+					canvas.draw_rect(hrect, dust_col)
+
+
+func _draw_dynamic_fx(canvas: Node2D) -> void:
+	if _arena_poly.size() >= 8:
+		var center := ARENA_RECT.get_center()
+		# Warm flickering torchlight pools cast from the 4 chamfered wall braziers
 		for idx in [1, 3, 5, 7]:
 			var a: Vector2 = _arena_poly[idx]
 			var b: Vector2 = _arena_poly[(idx + 1) % _arena_poly.size()]
@@ -582,24 +654,16 @@ func _draw() -> void:
 			var inward := (center - mid).normalized()
 			var flicker := 0.86 + 0.14 * sin(_torch_time * 9.5 + float(idx) * 2.1) + 0.06 * sin(_torch_time * 23.0 + float(idx))
 			var light_center := mid + inward * 14.0
-			draw_circle(light_center, 76.0 * flicker, Color(0.96, 0.46, 0.12, 0.055 * flicker))
-			draw_circle(light_center, 42.0 * flicker, Color(1.0, 0.56, 0.16, 0.085 * flicker))
-			draw_circle(light_center, 18.0 * flicker, Color(1.0, 0.72, 0.26, 0.12 * flicker))
+			canvas.draw_circle(light_center, 76.0 * flicker, Color(0.96, 0.46, 0.12, 0.055 * flicker))
+			canvas.draw_circle(light_center, 42.0 * flicker, Color(1.0, 0.56, 0.16, 0.085 * flicker))
+			canvas.draw_circle(light_center, 18.0 * flicker, Color(1.0, 0.72, 0.26, 0.12 * flicker))
 
-		# 4.5 Subtle Blood Moon crimson aura when Special Floor Event is active
+		# Subtle Blood Moon crimson aura when Special Floor Event is active
 		if _blood_moon_active:
 			var bm_pulse := 0.55 + 0.45 * sin(_torch_time * 4.2)
-			draw_colored_polygon(_arena_poly, Color(0.55, 0.04, 0.08, 0.09 + 0.05 * bm_pulse))
-			var closed_bm := _arena_poly.duplicate()
-			closed_bm.append(_arena_poly[0])
-			draw_polyline(closed_bm, Color(0.95, 0.14, 0.22, 0.35 + 0.25 * bm_pulse), 3.0)
-
-		# 5. Heavy iron & weathered stone beveled perimeter rim
-		var closed := _arena_poly.duplicate()
-		closed.append(_arena_poly[0])
-		draw_polyline(closed, Color(0.03, 0.025, 0.03, 0.98), 8.0)
-		draw_polyline(closed, Color(0.24, 0.22, 0.23, 1.0), 4.5)
-		draw_polyline(closed, Color(0.46, 0.38, 0.32, 0.72), 1.5)
+			canvas.draw_colored_polygon(_arena_poly, Color(0.55, 0.04, 0.08, 0.09 + 0.05 * bm_pulse))
+			if _closed_arena_poly.size() >= 9:
+				canvas.draw_polyline(_closed_arena_poly, Color(0.95, 0.14, 0.22, 0.35 + 0.25 * bm_pulse), 3.0)
 
 		# Corner iron torch sconces with live flickering flames
 		for idx in [1, 3, 5, 7]:
@@ -607,12 +671,12 @@ func _draw() -> void:
 			var b: Vector2 = _arena_poly[(idx + 1) % _arena_poly.size()]
 			var mid := (a + b) * 0.5
 			var flicker := 0.85 + 0.15 * sin(_torch_time * 13.0 + float(idx) * 1.7)
-			draw_circle(mid, 6.2, Color(0.06, 0.05, 0.06, 0.95))
-			draw_circle(mid, 4.6, Color(0.28, 0.24, 0.22, 1.0))
-			draw_circle(mid + Vector2(0, -1.0), 3.6 * flicker, Color(0.95, 0.36, 0.10, 0.92))
-			draw_circle(mid + Vector2(0, -1.5), 2.1 * flicker, Color(1.0, 0.78, 0.28, 0.96))
+			canvas.draw_circle(mid, 6.2, Color(0.06, 0.05, 0.06, 0.95))
+			canvas.draw_circle(mid, 4.6, Color(0.28, 0.24, 0.22, 1.0))
+			canvas.draw_circle(mid + Vector2(0, -1.0), 3.6 * flicker, Color(0.95, 0.36, 0.10, 0.92))
+			canvas.draw_circle(mid + Vector2(0, -1.5), 2.1 * flicker, Color(1.0, 0.78, 0.28, 0.96))
 
-	# 6. Wall impact molten spark pulses
+	# Wall impact molten spark pulses
 	for f in _wall_flashes:
 		var ratio := clampf(float(f["life"]) / float(f["max_life"]), 0.0, 1.0)
 		var pos: Vector2 = f["pos"]
@@ -622,10 +686,26 @@ func _draw() -> void:
 		var span := lerpf(48.0, 18.0, ratio)
 		var glow := col
 		glow.a = ratio * 0.52
-		draw_line(pos - tan_v * span, pos + tan_v * span, glow, 10.0 * ratio)
+		canvas.draw_line(pos - tan_v * span, pos + tan_v * span, glow, 10.0 * ratio)
 		var core := Color(1.0, 0.94, 0.78, ratio * 0.96)
-		draw_line(pos - tan_v * (span * 0.65), pos + tan_v * (span * 0.65), core, 3.2 * ratio)
-		draw_arc(pos + norm * 2.0, lerpf(28.0, 4.0, ratio), 0.0, TAU, 18, glow, 2.2)
+		canvas.draw_line(pos - tan_v * (span * 0.65), pos + tan_v * (span * 0.65), core, 3.2 * ratio)
+		canvas.draw_arc(pos + norm * 2.0, lerpf(28.0, 4.0, ratio), 0.0, TAU, 18, glow, 2.2)
+
+
+class _ArenaDecalLayer extends Node2D:
+	var owner_arena: Node = null
+
+	func _draw() -> void:
+		if owner_arena != null and owner_arena.has_method("_draw_decals"):
+			owner_arena.call("_draw_decals", self)
+
+
+class _ArenaFxLayer extends Node2D:
+	var owner_arena: Node = null
+
+	func _draw() -> void:
+		if owner_arena != null and owner_arena.has_method("_draw_dynamic_fx"):
+			owner_arena.call("_draw_dynamic_fx", self)
 
 
 class _TempBumper extends StaticBody2D:

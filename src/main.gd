@@ -49,9 +49,11 @@ func _ready() -> void:
 		camera.enabled = true
 		VFXManager.camera = camera
 
-	# 2. Initialize Focus Vignette shader cleanly
-	if focus_vignette_rect != null and focus_vignette_rect.material is ShaderMaterial:
-		(focus_vignette_rect.material as ShaderMaterial).set_shader_parameter("intensity", 0.0)
+	# 2. Initialize Focus Vignette shader cleanly (hidden when inactive to skip fullscreen pass)
+	if focus_vignette_rect != null:
+		if focus_vignette_rect.material is ShaderMaterial:
+			(focus_vignette_rect.material as ShaderMaterial).set_shader_parameter("intensity", 0.0)
+		focus_vignette_rect.visible = false
 
 	# 3. Wire WaveSpawner & TraitEngine
 	if wave_spawner != null and wave_spawner.has_method("setup"):
@@ -119,8 +121,14 @@ func _process(_delta: float) -> void:
 	var target := 1.0 if focus_active else 0.0
 	if absf(_vignette_intensity - target) > 0.002:
 		_vignette_intensity = move_toward(_vignette_intensity, target, FOCUS_FADE_SPEED * real_delta)
-		if focus_vignette_rect != null and focus_vignette_rect.material is ShaderMaterial:
-			(focus_vignette_rect.material as ShaderMaterial).set_shader_parameter("intensity", _vignette_intensity)
+		if focus_vignette_rect != null:
+			var show_vig := _vignette_intensity > 0.002
+			focus_vignette_rect.visible = show_vig
+			if focus_vignette_rect.material is ShaderMaterial:
+				(focus_vignette_rect.material as ShaderMaterial).set_shader_parameter("intensity", _vignette_intensity if show_vig else 0.0)
+	elif focus_vignette_rect != null and _vignette_intensity <= 0.002 and focus_vignette_rect.visible:
+		_vignette_intensity = 0.0
+		focus_vignette_rect.visible = false
 
 
 func _unhandled_input(event: InputEvent) -> void:

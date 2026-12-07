@@ -18,6 +18,9 @@ var _destroyed: bool = false
 var _sprite: Sprite2D = null
 var _trail: PackedVector2Array = PackedVector2Array()
 
+static var _sprite_lib_script: Script = null
+static var _fallback_tex_cache: Dictionary = {}
+
 
 static func spawn_into(
 	parent: Node,
@@ -67,12 +70,12 @@ func _build_collision() -> void:
 func _build_visuals() -> void:
 	_sprite = Sprite2D.new()
 	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	if ResourceLoader.exists("res://src/resources/sprite_library.gd"):
-		var lib: Script = load("res://src/resources/sprite_library.gd")
-		if lib != null:
-			var tex: Variant = lib.call("get_projectile_texture", kind)
-			if tex is Texture2D:
-				_sprite.texture = tex
+	if _sprite_lib_script == null and ResourceLoader.exists("res://src/resources/sprite_library.gd"):
+		_sprite_lib_script = load("res://src/resources/sprite_library.gd")
+	if _sprite_lib_script != null:
+		var tex: Variant = _sprite_lib_script.call("get_projectile_texture", kind)
+		if tex is Texture2D:
+			_sprite.texture = tex
 	if _sprite.texture == null:
 		_sprite.texture = _make_fallback_texture()
 	if velocity.length_squared() > 0.001:
@@ -81,6 +84,9 @@ func _build_visuals() -> void:
 
 
 func _make_fallback_texture() -> Texture2D:
+	if _fallback_tex_cache.has(kind):
+		return _fallback_tex_cache[kind] as Texture2D
+	var tex: Texture2D
 	if kind == "enemy_needle":
 		var img := Image.create(16, 6, false, Image.FORMAT_RGBA8)
 		for y in range(6):
@@ -90,7 +96,7 @@ func _make_fallback_texture() -> Texture2D:
 					img.set_pixel(x, y, Color.WHITE)
 				elif dy <= 2.2 and x >= 1 and x <= 15:
 					img.set_pixel(x, y, COLOR_CRIMSON)
-		return ImageTexture.create_from_image(img)
+		tex = ImageTexture.create_from_image(img)
 	else:
 		var img := Image.create(12, 12, false, Image.FORMAT_RGBA8)
 		var c := Vector2(6.0, 6.0)
@@ -103,7 +109,9 @@ func _make_fallback_texture() -> Texture2D:
 					img.set_pixel(x, y, COLOR_MAGENTA)
 				elif d <= 5.8:
 					img.set_pixel(x, y, Color(0.05, 0.05, 0.09, 1.0))
-		return ImageTexture.create_from_image(img)
+		tex = ImageTexture.create_from_image(img)
+	_fallback_tex_cache[kind] = tex
+	return tex
 
 
 func _physics_process(delta: float) -> void:
@@ -127,12 +135,15 @@ func _physics_process(delta: float) -> void:
 			_sprite.rotation = velocity.angle()
 		else:
 			_sprite.rotation += 4.5 * delta
+			var s := 1.0 + 0.10 * sin(_age * 14.0)
+			_sprite.scale = Vector2(s, s)
 
 	if lifetime <= 0.0 or global_position.x < -36.0 or global_position.x > 396.0 or global_position.y < -36.0 or global_position.y > 676.0:
 		queue_free()
 		return
 
-	queue_redraw()
+	if kind == "enemy_needle":
+		queue_redraw()
 
 
 func _draw() -> void:
