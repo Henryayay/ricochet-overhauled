@@ -41,6 +41,7 @@ func _on_spawn_ready() -> void:
 
 
 func _tick_ai(delta: float, player: Node2D) -> void:
+	set_attack_anim(_state == SlimeState.WINDUP or _state == SlimeState.LUNGE)
 	var spd := get_effective_speed()
 	var turn_rate := TURN_SPEED_RAD * (1.0 - (chill_slow_ratio * 0.65 if chill_timer > 0.0 else 0.0))
 

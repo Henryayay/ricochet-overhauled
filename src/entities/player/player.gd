@@ -94,6 +94,11 @@ var _last_trail_tier: int = -1
 @onready var _focus_drawer: FocusRingDrawer = $FocusRingDrawer
 var _hit_flash_mat: ShaderMaterial = null
 var _has_sprite_frames: bool = false
+var _base_sprite_scale: float = 0.5
+var _squash_scale: Vector2 = Vector2.ONE
+var _afterimage_cd: float = 0.0
+var _facing_dir_key: String = "n"
+var _facing_flip_h: bool = false
 
 
 func _ready() -> void:
@@ -112,7 +117,9 @@ func _ready() -> void:
 			_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
 			if shader_path == PLAYER_OUTLINE_SHADER_PATH:
 				_hit_flash_mat.set_shader_parameter("outline_enabled", 1.0)
-				_hit_flash_mat.set_shader_parameter("frame_count", 6.0)
+				_hit_flash_mat.set_shader_parameter("frame_count", 10.0)
+				_hit_flash_mat.set_shader_parameter("row_count", 5.0)
+				_hit_flash_mat.set_shader_parameter("outline_width", 2.0)
 				_hit_flash_mat.set_shader_parameter("outline_color", Color(0.96, 0.93, 0.85, 1.0))
 			if _sprite != null:
 				_sprite.material = _hit_flash_mat
@@ -179,7 +186,11 @@ func setup_hero(new_hero_id: String) -> void:
 			if frames != null:
 				_sprite.sprite_frames = frames
 				_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-				_sprite.play("idle_focus")
+				_base_sprite_scale = float(lib.call("get_hero_base_scale", hero_id)) if lib.has_method("get_hero_base_scale") else 0.5
+				_squash_scale = Vector2.ONE
+				_sprite.scale = Vector2(_base_sprite_scale, _base_sprite_scale)
+				_sprite.flip_h = _facing_flip_h
+				_sprite.play(_resolve_hero_anim("idle_focus"))
 				_has_sprite_frames = true
 				_sync_outline_frame_count(frames)
 	_update_outline_shader()
@@ -229,11 +240,17 @@ func reset_for_run(new_hero_id: String, spawn_pos: Vector2 = Vector2(180.0, 500.
 	if _hit_flash_mat != null:
 		_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
 	_update_outline_shader()
+	_squash_scale = Vector2.ONE
+	_afterimage_cd = 0.0
+	_facing_dir_key = "n"
+	_facing_flip_h = false
 	if _sprite != null:
-		_sprite.scale = Vector2.ONE
+		_sprite.scale = Vector2(_base_sprite_scale, _base_sprite_scale)
+		_sprite.rotation = 0.0
+		_sprite.flip_h = false
 		_sprite.modulate = Color.WHITE
 		if _has_sprite_frames:
-			_sprite.play("idle_focus")
+			_sprite.play(_resolve_hero_anim("idle_focus"))
 	queue_redraw()
 
 
@@ -427,8 +444,11 @@ func _perform_launch(dir: Vector2, power_ratio: float) -> void:
 
 	AudioManager.play_launch(clamped_power)
 	VFXManager.spawn_burst(global_position, hero_data.accent_color, 10, 130.0, -launch_dir, 65.0)
+	_update_facing_from_dir(launch_dir)
+	_squash_scale = Vector2(0.76, 1.32)
 	if _sprite != null:
-		_sprite.scale = Vector2(0.76, 1.30)
+		_sprite.scale = _squash_scale * _base_sprite_scale
+		_sprite.flip_h = _facing_flip_h
 	launched.emit(launch_dir, launch_speed)
 
 
@@ -453,9 +473,12 @@ func _perform_brake_and_fire() -> void:
 		_cruise_timer = 0.0
 	_sync_shadow_phase_collision()
 
-	_set_pose_override("brake_fire", 0.16)
+	_update_facing_from_dir(aim_dir)
+	_set_pose_override("brake_fire", 0.18)
+	_squash_scale = Vector2(0.72, 1.34)
 	if _sprite != null:
-		_sprite.scale = Vector2(0.74, 1.32)
+		_sprite.scale = _squash_scale * _base_sprite_scale
+		_sprite.flip_h = _facing_flip_h
 
 	fire_signature_weapon(global_position, aim_dir, fired_tier, 1.0, true)
 	brake_fired.emit(global_position, aim_dir, fired_tier, hero_id)
@@ -781,9 +804,10 @@ func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2)
 	if collider != null and collider.has_method("pulse_impact"):
 		collider.pulse_impact()
 
-	_set_pose_override("wall_squish", 0.055)
+	_set_pose_override("wall_squish", 0.06)
+	_squash_scale = Vector2(1.38, 0.66)
 	if _sprite != null:
-		_sprite.scale = Vector2(1.36, 0.68)
+		_sprite.scale = _squash_scale * _base_sprite_scale
 
 	wall_bounced.emit(hit_pos, normal, charge_tier, was_recoil)
 
@@ -1109,26 +1133,73 @@ func is_ram_speed() -> bool:
 	return velocity.length() >= RAM_SPEED_THRESHOLD or is_overdrive_active
 
 
+func _update_facing_from_dir(dir: Vector2) -> void:
+	if dir.length_squared() < 0.0001:
+		return
+	var oct := posmod(int(round(dir.angle() / (PI * 0.25))), 8)
+	match oct:
+		0:
+			_facing_dir_key = "e"
+			_facing_flip_h = false
+		1:
+			_facing_dir_key = "se"
+			_facing_flip_h = false
+		2:
+			_facing_dir_key = "s"
+			_facing_flip_h = false
+		3:
+			_facing_dir_key = "se"
+			_facing_flip_h = true
+		4:
+			_facing_dir_key = "e"
+			_facing_flip_h = true
+		5:
+			_facing_dir_key = "ne"
+			_facing_flip_h = true
+		6:
+			_facing_dir_key = "n"
+			_facing_flip_h = false
+		7:
+			_facing_dir_key = "ne"
+			_facing_flip_h = false
+
+
+func _resolve_hero_anim(base_anim: String) -> String:
+	if _sprite != null and _sprite.sprite_frames != null:
+		var dir_anim := base_anim + "_" + _facing_dir_key
+		if _sprite.sprite_frames.has_animation(dir_anim):
+			return dir_anim
+	return base_anim
+
+
 func _set_pose_override(anim_name: String, duration: float) -> void:
 	_pose_override = anim_name
 	_pose_override_timer = duration
-	if _sprite != null and _has_sprite_frames and _sprite.sprite_frames.has_animation(anim_name):
-		_sprite.play(anim_name)
+	if _sprite != null and _has_sprite_frames:
+		var resolved := _resolve_hero_anim(anim_name)
+		if _sprite.sprite_frames.has_animation(resolved):
+			_sprite.flip_h = _facing_flip_h
+			_sprite.play(resolved)
 
 
 func _sync_outline_frame_count(frames: SpriteFrames) -> void:
 	if _hit_flash_mat == null or frames == null:
 		return
-	var fc := 6.0
+	var fc := 10.0
+	var rc := 5.0
 	if frames.has_animation("idle_focus") and frames.get_frame_count("idle_focus") > 0:
 		var sample_tex: Texture2D = frames.get_frame_texture("idle_focus", 0)
 		if sample_tex is AtlasTexture:
 			var atlas_tex := sample_tex as AtlasTexture
 			if atlas_tex.atlas != null and atlas_tex.region.size.x > 0.0:
 				fc = maxf(1.0, roundf(float(atlas_tex.atlas.get_width()) / atlas_tex.region.size.x))
+			if atlas_tex.atlas != null and atlas_tex.region.size.y > 0.0:
+				rc = maxf(1.0, roundf(float(atlas_tex.atlas.get_height()) / atlas_tex.region.size.y))
 		elif sample_tex != null:
 			fc = 1.0
+			rc = 1.0
 	_hit_flash_mat.set_shader_parameter("frame_count", fc)
+	_hit_flash_mat.set_shader_parameter("row_count", rc)
 
 
 func _update_outline_shader() -> void:
@@ -1163,9 +1234,19 @@ func _update_visuals(_delta: float, real_delta: float) -> void:
 	_update_outline_shader()
 
 	if _sprite != null:
-		_sprite.scale = _sprite.scale.lerp(Vector2.ONE, clampf(real_delta * 16.0, 0.0, 1.0))
-		if absf(velocity.x) > 18.0:
-			_sprite.flip_h = velocity.x < 0.0
+		_squash_scale = _squash_scale.lerp(Vector2.ONE, clampf(real_delta * 16.0, 0.0, 1.0))
+		_sprite.scale = _squash_scale * _base_sprite_scale
+		var speed := velocity.length()
+		if is_dragging and drag_aim_dir.length_squared() > 0.001:
+			_update_facing_from_dir(drag_aim_dir)
+		elif _pose_override == "brake_fire" and last_aim_dir.length_squared() > 0.001:
+			_update_facing_from_dir(last_aim_dir)
+		elif speed > 18.0:
+			_update_facing_from_dir(velocity)
+		elif last_aim_dir.length_squared() > 0.001:
+			_update_facing_from_dir(last_aim_dir)
+		_sprite.flip_h = _facing_flip_h
+		_sprite.rotation = 0.0
 		if invuln_timer > 0.0:
 			_sprite.modulate = Color(1.0, 1.0, 1.0, 0.35 if int(Time.get_ticks_msec() / 55) % 2 == 0 else 1.0)
 		elif is_shadow_phasing():
@@ -1173,10 +1254,25 @@ func _update_visuals(_delta: float, real_delta: float) -> void:
 		else:
 			_sprite.modulate = Color.WHITE
 
-		if _has_sprite_frames and _pose_override == "":
-			var desired := "flight_dash" if (velocity.length() > 42.0 and not is_focus_active) else "idle_focus"
+		if _has_sprite_frames:
+			var base_desired := _pose_override if _pose_override != "" else ("flight_dash" if (speed > 42.0 and not is_focus_active) else "idle_focus")
+			var desired := _resolve_hero_anim(base_desired)
 			if _sprite.animation != desired and _sprite.sprite_frames.has_animation(desired):
+				var keep_frame := (_pose_override == "" and _sprite.animation.begins_with(base_desired + "_"))
+				var prev_f := _sprite.frame
+				var prev_p := _sprite.frame_progress
 				_sprite.play(desired)
+				if keep_frame:
+					var cnt := _sprite.sprite_frames.get_frame_count(desired)
+					if cnt > 0:
+						_sprite.set_frame_and_progress(prev_f % cnt, prev_p)
+
+		# Kinetic afterimage ghosts during high-speed Tier 2+ / Overdrive ricochets!
+		if _afterimage_cd > 0.0:
+			_afterimage_cd = maxf(0.0, _afterimage_cd - real_delta)
+		if (charge_tier >= 2 or is_overdrive_active or is_shadow_phasing()) and speed > 170.0 and not is_focus_active and _afterimage_cd <= 0.0:
+			_afterimage_cd = 0.048
+			_spawn_dash_afterimage()
 
 	# Update dynamic charge trail Line2D
 	if _trail != null:
@@ -1220,6 +1316,32 @@ func _draw() -> void:
 	draw_circle(Vector2(0, -2), 5.0, sec)
 	draw_circle(Vector2(-3, -2), 1.5, Color(0.06, 0.08, 0.14))
 	draw_circle(Vector2(3, -2), 1.5, Color(0.06, 0.08, 0.14))
+
+
+func _spawn_dash_afterimage() -> void:
+	if _sprite == null or _sprite.sprite_frames == null or not is_inside_tree():
+		return
+	var tex: Texture2D = _sprite.sprite_frames.get_frame_texture(_sprite.animation, _sprite.frame)
+	if tex == null:
+		return
+	var parent_root := _get_entities_container()
+	if parent_root == null:
+		return
+	var ghost := Sprite2D.new()
+	ghost.texture = tex
+	ghost.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ghost.global_position = global_position
+	ghost.scale = _sprite.scale
+	ghost.flip_h = _sprite.flip_h
+	ghost.rotation = _sprite.rotation
+	ghost.z_index = z_index - 2
+	var col := _get_tier_color(charge_tier)
+	ghost.modulate = Color(col.r, col.g, col.b, 0.42)
+	parent_root.add_child(ghost)
+	var tw := ghost.create_tween()
+	tw.tween_property(ghost, "modulate:a", 0.0, 0.14)
+	tw.parallel().tween_property(ghost, "scale", _sprite.scale * 0.86, 0.14)
+	tw.tween_callback(ghost.queue_free)
 
 
 func _get_tier_color(tier: int) -> Color:

@@ -41,7 +41,7 @@ func _configure_stats() -> void:
 	has_front_shield = true
 	shield_arc_dot = 0.65
 	rotate_sprite_to_facing = true
-	collision_radius = 28.0
+	collision_radius = 38.0
 	var endless_extra := float(maxi(0, wave_number - 10)) * 340.0
 	max_hp = 2100.0 + endless_extra
 	move_speed = 48.0
@@ -129,6 +129,7 @@ func _tick_ai(delta: float, player: Node2D) -> void:
 		_spawn_side_bumpers()
 
 	var spd := get_effective_speed()
+	set_attack_anim(_state != WardenState.HOVER and _state != WardenState.OVERHEAT_STUN)
 	var base_turn := 1.05 if _phase == 1 else 1.65
 	var turn_rate := base_turn * (1.0 - (chill_slow_ratio * 0.45 if chill_timer > 0.0 else 0.0))
 

@@ -58,6 +58,7 @@ func _tick_ai(delta: float, _player: Node2D) -> void:
 	_pulse_timer -= delta
 	if _pulse_timer <= CHARGE_DURATION and not _is_charging:
 		_is_charging = true
+	set_attack_anim(_is_charging)
 
 	if _pulse_timer <= 0.0:
 		_fire_bullet_cross()

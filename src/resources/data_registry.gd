@@ -529,8 +529,8 @@ static func _init_enemies() -> void:
 	_add_enemy("rune_totem", "Rune Totem", "Live Bumper", 140.0, 35.0, 26.0, 26.0, 8, false, false, true, false, false, 0.35, 1, 15.0)
 	_add_enemy("lantern_eye", "Lantern-Eye", "Sniper", 45.0, 12.0, 54.0, 16.0, 5, false, false, false, false, false, 0.35, 1, 12.0)
 	_add_enemy("puffer_shroom", "Puffer-Shroom", "Spiked Hazard", 50.0, 14.0, 38.0, 18.0, 5, false, true, false, false, false, 0.35, 1, 12.0)
-	_add_enemy("royal_slime", "Royal Shield-Slime", "Mini-Boss", 850.0, 0.0, 48.0, 85.0, 30, false, false, false, true, true, 0.35, 1, 21.0)
-	_add_enemy("crystal_warden", "The Runic Crystal Warden", "Sector Boss", 2600.0, 0.0, 34.0, 180.0, 75, false, false, false, true, true, 0.35, 1, 29.0)
+	_add_enemy("royal_slime", "Royal Shield-Slime", "Mini-Boss", 850.0, 0.0, 48.0, 85.0, 30, false, false, false, true, true, 0.35, 1, 28.0)
+	_add_enemy("crystal_warden", "The Runic Crystal Warden", "Sector Boss", 2600.0, 0.0, 34.0, 180.0, 75, false, false, false, true, true, 0.35, 1, 38.0)
 
 
 static func _add_enemy(

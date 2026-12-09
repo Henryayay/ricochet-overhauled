@@ -76,6 +76,8 @@ static var _flash_material_checked: bool = false
 var _knockback_vel: Vector2 = Vector2.ZERO
 var _hit_flash_timer: float = 0.0
 var _hit_squash: Vector2 = Vector2.ONE
+var _base_sprite_scale: float = 0.5
+var _attack_anim_active: bool = false
 var _spawn_grace: float = 0.38
 var _age: float = 0.0
 var _is_dead: bool = false
@@ -208,9 +210,13 @@ func _build_visuals() -> void:
 		var frames: Variant = _sprite_lib_script.call("get_enemy_frames", enemy_id)
 		if frames is SpriteFrames:
 			_sprite.sprite_frames = frames
+			if _sprite_lib_script.has_method("get_enemy_base_scale"):
+				_base_sprite_scale = float(_sprite_lib_script.call("get_enemy_base_scale", enemy_id))
+			_sprite.scale = Vector2(_base_sprite_scale, _base_sprite_scale)
 			if frames.has_animation("idle"):
 				_sprite.play("idle")
 	if _sprite.sprite_frames == null:
+		_base_sprite_scale = 1.0
 		_sprite.sprite_frames = _make_fallback_frames()
 		_sprite.play("idle")
 
@@ -344,7 +350,7 @@ func _update_visual_state() -> void:
 	if _spawn_grace > 0.0:
 		var t := 1.0 - (_spawn_grace / 0.38)
 		spawn_scale = lerpf(0.35, 1.0, clampf(t, 0.0, 1.0))
-	_sprite.scale = _hit_squash * spawn_scale
+	_sprite.scale = _hit_squash * spawn_scale * _base_sprite_scale
 
 	if rotate_sprite_to_facing and facing_dir.length_squared() > 0.001:
 		_sprite.rotation = facing_dir.angle()
@@ -552,6 +558,17 @@ func _perform_affix_teleport(player: Node2D) -> void:
 			VFXManager.spawn_burst(dest, Color(0.84, 0.52, 1.0), 12, 150.0, Vector2.ZERO, 360.0)
 		if VFXManager.has_method("spawn_damage_number"):
 			VFXManager.spawn_damage_number(dest + Vector2(0.0, -collision_radius - 12.0), "BLINK!", Color(0.82, 0.54, 1.0), false)
+
+
+func set_attack_anim(active: bool) -> void:
+	if _attack_anim_active == active:
+		return
+	_attack_anim_active = active
+	if _sprite == null or _sprite.sprite_frames == null:
+		return
+	var target := "attack" if active else "idle"
+	if _sprite.sprite_frames.has_animation(target) and _sprite.animation != target:
+		_sprite.play(target)
 
 
 func rotate_facing_toward(target_dir: Vector2, turn_rate_rad: float, delta: float) -> void:
