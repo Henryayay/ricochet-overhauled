@@ -419,7 +419,7 @@ func _build_heroes_tab() -> Control:
 
 	_hero_sprite = AnimatedSprite2D.new()
 	_hero_sprite.position = Vector2(0, -4)
-	_hero_sprite.scale = Vector2(2.0, 2.0) # Strict integer 2x pixel scale!
+	_hero_sprite.scale = Vector2(1.0, 1.0) # 64x64 native 2x pixel art displayed at 64x64 UI!
 	_hero_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	sprite_center.add_child(_hero_sprite)
 
@@ -659,10 +659,10 @@ func _refresh_hero_spotlight(animate_pop: bool = false) -> void:
 			if frames.has_animation("idle_focus"):
 				_hero_sprite.play("idle_focus")
 		if animate_pop and _hero_sprite.is_inside_tree():
-			_hero_sprite.scale = Vector2(1.7, 1.7)
+			_hero_sprite.scale = Vector2(0.85, 0.85)
 			var tw := _hero_sprite.create_tween()
 			tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-			tw.tween_property(_hero_sprite, "scale", Vector2(2.0, 2.0), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			tw.tween_property(_hero_sprite, "scale", Vector2(1.0, 1.0), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 	_hero_name_lbl.text = hero.display_name.to_upper()
 	UITheme.apply_display_label(_hero_name_lbl, 30, hero.accent_color.lightened(0.28))

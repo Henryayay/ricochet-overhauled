@@ -11,25 +11,29 @@ const ICON_ROOT := "res://assets/sprites/icons/"
 const HERO_SPECS: Dictionary = {
 	"kip": {
 		"path": SPRITE_ROOT + "kip_sheet.png",
-		"size": Vector2i(32, 32),
+		"size": Vector2i(64, 64),
+		"base_scale": 0.5,
 		"color": Color("#22DBFF"),
 		"accent": Color("#FFCB3B"),
 	},
 	"bramble": {
 		"path": SPRITE_ROOT + "bramble_sheet.png",
-		"size": Vector2i(32, 32),
+		"size": Vector2i(64, 64),
+		"base_scale": 0.5,
 		"color": Color("#DE2F3E"),
 		"accent": Color("#E6A93C"),
 	},
 	"vesper": {
 		"path": SPRITE_ROOT + "vesper_sheet.png",
-		"size": Vector2i(32, 32),
+		"size": Vector2i(64, 64),
+		"base_scale": 0.5,
 		"color": Color("#934FFF"),
 		"accent": Color("#F2E8FF"),
 	},
 	"volt": {
 		"path": SPRITE_ROOT + "volt_sheet.png",
-		"size": Vector2i(32, 32),
+		"size": Vector2i(64, 64),
+		"base_scale": 0.5,
 		"color": Color("#F5A623"),
 		"accent": Color("#1CE8D0"),
 	},
@@ -38,43 +42,50 @@ const HERO_SPECS: Dictionary = {
 const ENEMY_SPECS: Dictionary = {
 	"shadow_bat": {
 		"path": SPRITE_ROOT + "shadow_bat.png",
-		"size": Vector2i(24, 24),
+		"size": Vector2i(48, 48),
+		"base_scale": 0.5,
 		"color": Color("#7B3BC4"),
 		"accent": Color("#FF2E7E"),
 	},
 	"shield_slime": {
 		"path": SPRITE_ROOT + "shield_slime.png",
-		"size": Vector2i(32, 32),
+		"size": Vector2i(64, 64),
+		"base_scale": 0.5,
 		"color": Color("#36B8A6"),
 		"accent": Color("#22DBFF"),
 	},
 	"rune_totem": {
 		"path": SPRITE_ROOT + "rune_totem.png",
-		"size": Vector2i(28, 28),
+		"size": Vector2i(56, 56),
+		"base_scale": 0.5,
 		"color": Color("#5F6B85"),
 		"accent": Color("#22DBFF"),
 	},
 	"lantern_eye": {
 		"path": SPRITE_ROOT + "lantern_eye.png",
-		"size": Vector2i(24, 24),
+		"size": Vector2i(48, 48),
+		"base_scale": 0.5,
 		"color": Color("#E6A93C"),
 		"accent": Color("#FF2E7E"),
 	},
 	"puffer_shroom": {
 		"path": SPRITE_ROOT + "puffer_shroom.png",
-		"size": Vector2i(24, 24),
+		"size": Vector2i(48, 48),
+		"base_scale": 0.5,
 		"color": Color("#D9233E"),
 		"accent": Color("#FFFFFF"),
 	},
 	"royal_slime": {
 		"path": SPRITE_ROOT + "royal_slime.png",
-		"size": Vector2i(44, 44),
+		"size": Vector2i(128, 128),
+		"base_scale": 0.515,
 		"color": Color("#635EE8"),
 		"accent": Color("#FFCB3B"),
 	},
 	"crystal_warden": {
 		"path": SPRITE_ROOT + "crystal_warden.png",
-		"size": Vector2i(64, 64),
+		"size": Vector2i(192, 192),
+		"base_scale": 0.5,
 		"color": Color("#546282"),
 		"accent": Color("#FFD54F"),
 	},
@@ -204,8 +215,11 @@ static var _enemy_frames_cache: Dictionary = {}
 static var _fallback_cache: Dictionary = {}
 
 
-## Returns cached 4-pose SpriteFrames for a playable hero:
-## idle_focus ([0,1] 4fps), flight_dash ([2,3] 12fps), wall_squish ([4] 1fps), brake_fire ([5] 1fps).
+const HERO_DIR_ROWS: Array[String] = ["e", "s", "n", "se", "ne"]
+
+## Returns cached 10-frame x 5-row (8-angle via flip_h) high-craft 2x SpriteFrames for a playable hero:
+## idle_focus_<dir> ([0..3] 7fps), flight_dash_<dir> ([4..6] 16fps), wall_squish_<dir> ([7]), brake_fire_<dir> ([8..9] 16fps).
+## Also populates unsuffixed aliases ("default", "idle_focus", etc.) mapped to row 0 ("e") for UI spotlights.
 static func get_hero_frames(hero_id: String) -> SpriteFrames:
 	var key := hero_id.to_lower()
 	if not HERO_SPECS.has(key):
@@ -220,14 +234,45 @@ static func get_hero_frames(hero_id: String) -> SpriteFrames:
 		sheet = _make_fallback_texture(frame_size, spec["color"] as Color, spec["accent"] as Color)
 
 	var frames := SpriteFrames.new()
-	_configure_anim(frames, "default", [_slice_frame(sheet, 0, frame_size), _slice_frame(sheet, 1, frame_size)], 4.0, true)
-	_configure_anim(frames, "idle_focus", [_slice_frame(sheet, 0, frame_size), _slice_frame(sheet, 1, frame_size)], 4.0, true)
-	_configure_anim(frames, "flight_dash", [_slice_frame(sheet, 2, frame_size), _slice_frame(sheet, 3, frame_size)], 12.0, true)
-	_configure_anim(frames, "wall_squish", [_slice_frame(sheet, 4, frame_size)], 1.0, false)
-	_configure_anim(frames, "brake_fire", [_slice_frame(sheet, 5, frame_size)], 1.0, false)
+	for row_idx in range(HERO_DIR_ROWS.size()):
+		var dkey: String = HERO_DIR_ROWS[row_idx]
+		var idle_tex := [
+			_slice_frame(sheet, 0, frame_size, row_idx),
+			_slice_frame(sheet, 1, frame_size, row_idx),
+			_slice_frame(sheet, 2, frame_size, row_idx),
+			_slice_frame(sheet, 3, frame_size, row_idx),
+		]
+		var dash_tex := [
+			_slice_frame(sheet, 4, frame_size, row_idx),
+			_slice_frame(sheet, 5, frame_size, row_idx),
+			_slice_frame(sheet, 6, frame_size, row_idx),
+		]
+		var squish_tex := [_slice_frame(sheet, 7, frame_size, row_idx)]
+		var fire_tex := [
+			_slice_frame(sheet, 8, frame_size, row_idx),
+			_slice_frame(sheet, 9, frame_size, row_idx),
+		]
+		_configure_anim(frames, "idle_focus_" + dkey, idle_tex, 7.0, true)
+		_configure_anim(frames, "flight_dash_" + dkey, dash_tex, 16.0, true)
+		_configure_anim(frames, "wall_squish_" + dkey, squish_tex, 1.0, false)
+		_configure_anim(frames, "brake_fire_" + dkey, fire_tex, 16.0, false)
+		if row_idx == 0:
+			_configure_anim(frames, "default", idle_tex, 7.0, true)
+			_configure_anim(frames, "idle_focus", idle_tex, 7.0, true)
+			_configure_anim(frames, "flight_dash", dash_tex, 16.0, true)
+			_configure_anim(frames, "wall_squish", squish_tex, 1.0, false)
+			_configure_anim(frames, "brake_fire", fire_tex, 16.0, false)
 
 	_hero_frames_cache[key] = frames
 	return frames
+
+
+## Returns base world scale for a hero sprite so 2x pixel-art preserves exact arena footprint.
+static func get_hero_base_scale(hero_id: String) -> float:
+	var key := hero_id.to_lower()
+	if not HERO_SPECS.has(key):
+		key = "kip"
+	return float(HERO_SPECS[key].get("base_scale", 0.5))
 
 
 ## Returns a single hero frame Texture2D (useful for UI portraits & hero cards).
@@ -240,10 +285,11 @@ static func get_hero_texture(hero_id: String, frame_index: int = 0) -> Texture2D
 	var sheet := _load_texture(spec["path"] as String)
 	if sheet == null:
 		return _make_fallback_texture(frame_size, spec["color"] as Color, spec["accent"] as Color)
-	return _slice_frame(sheet, clampi(frame_index, 0, 5), frame_size)
+	return _slice_frame(sheet, clampi(frame_index, 0, 9), frame_size)
 
 
-## Returns cached 2-frame SpriteFrames for an enemy/boss ("idle" [0,1] 5fps).
+## Returns cached 6-frame high-craft 2x SpriteFrames for an enemy/boss:
+## "idle" ([0..3] 8fps loop) and "attack" ([4..5] 12fps loop for telegraphs/lunges/lasers).
 static func get_enemy_frames(enemy_id: String) -> SpriteFrames:
 	var key := _resolve_enemy_key(enemy_id)
 	if _enemy_frames_cache.has(key):
@@ -255,14 +301,29 @@ static func get_enemy_frames(enemy_id: String) -> SpriteFrames:
 	if sheet == null:
 		sheet = _make_fallback_texture(frame_size, spec["color"] as Color, spec["accent"] as Color)
 
-	var f0 := _slice_frame(sheet, 0, frame_size)
-	var f1 := _slice_frame(sheet, 1, frame_size)
+	var idle_tex := [
+		_slice_frame(sheet, 0, frame_size),
+		_slice_frame(sheet, 1, frame_size),
+		_slice_frame(sheet, 2, frame_size),
+		_slice_frame(sheet, 3, frame_size),
+	]
+	var atk_tex := [
+		_slice_frame(sheet, 4, frame_size),
+		_slice_frame(sheet, 5, frame_size),
+	]
 	var frames := SpriteFrames.new()
-	_configure_anim(frames, "default", [f0, f1], 5.0, true)
-	_configure_anim(frames, "idle", [f0, f1], 5.0, true)
+	_configure_anim(frames, "default", idle_tex, 8.0, true)
+	_configure_anim(frames, "idle", idle_tex, 8.0, true)
+	_configure_anim(frames, "attack", atk_tex, 12.0, true)
 
 	_enemy_frames_cache[key] = frames
 	return frames
+
+
+## Returns base world scale for an enemy/boss sprite (0.5 standard 1:1 world footprint; ~0.5-0.515 for 1.5x bosses).
+static func get_enemy_base_scale(enemy_id: String) -> float:
+	var key := _resolve_enemy_key(enemy_id)
+	return float(ENEMY_SPECS[key].get("base_scale", 0.5))
 
 
 ## Returns frame 0 Texture2D for an enemy/boss.
@@ -374,14 +435,17 @@ static func _load_texture(res_path: String) -> Texture2D:
 	return tex
 
 
-static func _slice_frame(sheet: Texture2D, frame_index: int, frame_size: Vector2i) -> Texture2D:
+static func _slice_frame(sheet: Texture2D, frame_index: int, frame_size: Vector2i, row_index: int = 0) -> Texture2D:
 	if sheet == null:
 		return _make_fallback_texture(frame_size, Color("#22DBFF"), Color("#FFFFFF"))
 	var req_x := frame_index * frame_size.x
-	if sheet.get_width() >= req_x + frame_size.x and sheet.get_height() >= frame_size.y:
+	var req_y := row_index * frame_size.y
+	if sheet.get_height() < req_y + frame_size.y:
+		req_y = 0
+	if sheet.get_width() >= req_x + frame_size.x and sheet.get_height() >= req_y + frame_size.y:
 		var atlas := AtlasTexture.new()
 		atlas.atlas = sheet
-		atlas.region = Rect2(req_x, 0, frame_size.x, frame_size.y)
+		atlas.region = Rect2(req_x, req_y, frame_size.x, frame_size.y)
 		atlas.filter_clip = true
 		return atlas
 	return sheet

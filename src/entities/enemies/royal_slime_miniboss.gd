@@ -22,7 +22,7 @@ func _configure_stats() -> void:
 	has_front_shield = true
 	shield_arc_dot = 0.65
 	rotate_sprite_to_facing = true
-	collision_radius = 21.0
+	collision_radius = 28.0
 	var endless_extra := float(maxi(0, wave_number - 5)) * 125.0
 	max_hp = 720.0 + endless_extra
 	move_speed = 42.0
@@ -60,6 +60,7 @@ func _on_damaged(_actual_damage: float, _is_crit: bool, _source_type: String) ->
 
 
 func _tick_ai(delta: float, player: Node2D) -> void:
+	set_attack_anim(_state == BossState.LUNGE_WINDUP or _state == BossState.LUNGE or _state == BossState.RING_CHARGE or _state == BossState.SUMMON_CHARGE)
 	var spd := get_effective_speed()
 	var turn_rate := TURN_SPEED_RAD * (1.0 - (chill_slow_ratio * 0.55 if chill_timer > 0.0 else 0.0))
 

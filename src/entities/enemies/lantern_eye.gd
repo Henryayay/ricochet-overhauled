@@ -57,6 +57,7 @@ func _pick_flank_anchor() -> void:
 
 
 func _tick_ai(delta: float, player: Node2D) -> void:
+	set_attack_anim(_state == SniperState.AIMING)
 	var spd := get_effective_speed()
 
 	match _state:

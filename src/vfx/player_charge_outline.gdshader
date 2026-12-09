@@ -2,7 +2,9 @@ shader_type canvas_item;
 
 uniform vec4 outline_color : source_color = vec4(0.96, 0.93, 0.85, 1.0);
 uniform float outline_enabled = 1.0;
-uniform float frame_count = 6.0;
+uniform float frame_count = 10.0;
+uniform float row_count = 5.0;
+uniform float outline_width = 2.0;
 uniform bool include_corners = false;
 uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
 uniform vec4 flash_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
@@ -20,9 +22,11 @@ void fragment() {
 		base.rgb = mix(base.rgb, flash_color.rgb, flash_amount);
 		COLOR = base;
 	} else if (outline_enabled > 0.5 && outline_color.a > 0.01) {
-		vec2 px = TEXTURE_PIXEL_SIZE;
+		vec2 px = TEXTURE_PIXEL_SIZE * max(outline_width, 1.0);
 		float fc = max(frame_count, 1.0);
+		float rc = max(row_count, 1.0);
 		int cell_idx = int(floor(UV.x * fc));
+		int row_idx = int(floor(UV.y * rc));
 
 		vec2 cardinal[4] = vec2[4](
 			vec2(px.x, 0.0),
@@ -34,7 +38,7 @@ void fragment() {
 		float max_a = 0.0;
 		for (int i = 0; i < 4; i++) {
 			vec2 suv = UV + cardinal[i];
-			if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0 && int(floor(suv.x * fc)) == cell_idx) {
+			if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0 && int(floor(suv.x * fc)) == cell_idx && int(floor(suv.y * rc)) == row_idx) {
 				max_a = max(max_a, texture(TEXTURE, suv).a);
 			}
 		}
@@ -48,7 +52,7 @@ void fragment() {
 			);
 			for (int i = 0; i < 4; i++) {
 				vec2 suv = UV + diagonal[i];
-				if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0 && int(floor(suv.x * fc)) == cell_idx) {
+				if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0 && int(floor(suv.x * fc)) == cell_idx && int(floor(suv.y * rc)) == row_idx) {
 					max_a = max(max_a, texture(TEXTURE, suv).a);
 				}
 			}
