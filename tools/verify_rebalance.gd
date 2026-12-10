@@ -32,6 +32,7 @@ func _run_all() -> void:
 	_test_meta_economy()
 	_test_run_progression()
 	_test_enemy_combat_and_lethality()
+	await _test_bosses_shotgun_and_altar()
 	await _test_randomiser_and_arena()
 
 	# Wait one frame for queue_free cleanup before quitting
@@ -194,6 +195,97 @@ func _test_enemy_combat_and_lethality() -> void:
 	e20.free()
 	dummy.free()
 	dual.free()
+
+
+func _test_bosses_shotgun_and_altar() -> void:
+	MetaManager._init_empty_town()
+	RunManager.start_run("bramble")
+
+	# 1. Puffer-Shroom reduced HP curve (~50% lighter than old 50 + 14*wave)
+	var shroom := PufferShroom.new()
+	shroom.wave_number = 6
+	shroom._configure_stats()
+	var sniper := LanternEye.new()
+	sniper.wave_number = 6
+	sniper._configure_stats()
+	_assert(_approx(shroom.max_hp, 28.0 + 6.0 * 6.5), "Puffer-Shroom W6 base HP should be 67.0, got %f" % shroom.max_hp)
+	_assert(shroom.max_hp < sniper.max_hp, "Spiky Puffer-Shroom must have strictly less HP than Lantern-Eye sniper")
+	var reg_shroom := DataRegistry.get_enemy("puffer_shroom")
+	_assert(reg_shroom != null and _approx(reg_shroom.base_hp, 28.0) and _approx(reg_shroom.hp_per_wave, 6.5), "DataRegistry Puffer-Shroom HP synced")
+	shroom.free()
+	sniper.free()
+
+	# 2. Torin Cinder Blunderbuss balanced buff checks
+	var torin := DataRegistry.get_hero("bramble")
+	_assert(torin != null and _approx(torin.base_weapon_damage, 62.0), "Torin base weapon damage should be 62.0")
+	var pellet_t1 := KickbackFlakPellet.new()
+	var pellet_t2 := KickbackFlakPellet.new()
+	get_tree().root.add_child(pellet_t1)
+	get_tree().root.add_child(pellet_t2)
+	pellet_t1.setup(Vector2(180, 400), Vector2.UP, 22.0, 1, 125.0, false, false, 1)
+	pellet_t2.setup(Vector2(180, 400), Vector2.UP, 22.0, 2, 230.0, true, false, 1)
+	_assert(pellet_t1._swarmer_pierces_left == 0 and pellet_t2._swarmer_pierces_left == 1, "T2+ flak pellets gain 1 swarmer punch-through")
+	_assert(pellet_t1._lifetime >= 0.52 and pellet_t2._lifetime >= 0.58, "Flak pellets have reach to complete wall-bank shots")
+	pellet_t1.queue_free()
+	pellet_t2.queue_free()
+
+	# 3. Cursed Altar dark-fantasy pixel-art texture & prop setup
+	var altar_tex := SpriteLibrary.get_tile_texture("cursed_altar")
+	_assert(altar_tex != null and altar_tex.get_width() == 68 and altar_tex.get_height() == 68, "Cursed Altar 68x68 pixel-art texture must load")
+	var arena := Sector1Dungeon.new()
+	var entities := Node2D.new()
+	get_tree().root.add_child(arena)
+	get_tree().root.add_child(entities)
+	var altar := arena.spawn_cursed_altar(Vector2(180.0, 320.0), entities)
+	_assert(altar != null and altar.get("_tex") != null, "Spawned Cursed Altar prop must hold loaded pixel-art texture")
+
+	# 4. Dread Ironlord (F5) Posture & Phase 2 Blood-Oath Awakening
+	var ironlord := RoyalSlimeMiniboss.new()
+	ironlord.setup_context(arena, entities, null, 5)
+	entities.add_child(ironlord)
+	ironlord.facing_dir = Vector2.DOWN
+	_assert(ironlord.shard_value == 20 and ironlord.guaranteed_fusion_core, "Dread Ironlord loot budget locked")
+	# Two uncharged T0 frontal pellets must NOT instantly shatter Boss Posture!
+	ironlord.take_hit(20.0, Vector2.UP, "weapon", false, 0.0, 0, false)
+	ironlord.take_hit(20.0, Vector2.UP, "weapon", false, 0.0, 0, false)
+	_assert(ironlord.shield_cracked_timer <= 0.0 and ironlord.boss_posture_damage > 0.0, "Boss greatshield must resist 2 casual T0 frontal pokes via Posture")
+	# Rear weak-spot hit bypasses front shield for 2.0x+ crit!
+	var rear_res := ironlord.take_hit(40.0, Vector2.DOWN, "weapon", false, 0.0, 1, true)
+	_assert(bool(rear_res.get("crit", false)) and float(rear_res.get("actual_damage", 0.0)) >= 85.0, "Rear bank shot on Dread Ironlord must score 2.0x+ weak-spot crit")
+	# Heavy T3 strikes break Boss Posture!
+	ironlord.take_hit(40.0, Vector2.UP, "weapon", true, 0.0, 3, true)
+	ironlord.take_hit(40.0, Vector2.UP, "weapon", true, 0.0, 3, true)
+	_assert(ironlord.shield_cracked_timer > 0.0, "Sustained heavy charged strikes must trigger Boss Posture Break")
+	# Push below 55% HP -> Phase 2 Blood Oath Unsealed
+	ironlord.hp = ironlord.max_hp * 0.56
+	ironlord.take_hit(ironlord.max_hp * 0.12, Vector2.DOWN, "weapon", false, 0.0, 2, true)
+	_assert(ironlord._phase == 2, "Dread Ironlord must awaken Phase 2 below 55% HP")
+	ironlord.queue_free()
+
+	# 5. The Obsidian Warden (F10) 3-Phase Escalation & Aegis Prism Shatter Stun
+	var warden := CrystalWardenBoss.new()
+	warden.setup_context(arena, entities, null, 10)
+	entities.add_child(warden)
+	warden.facing_dir = Vector2.DOWN
+	_assert(warden.shard_value == 55 and warden.guaranteed_fusion_core, "Obsidian Warden loot budget locked")
+	warden.hp = warden.max_hp * 0.63
+	warden.take_hit(warden.max_hp * 0.08, Vector2.DOWN, "weapon", false, 0.0, 2, true)
+	_assert(warden._phase == 2 and warden._count_living_prisms() == 2, "Obsidian Warden Phase 2 must deploy 2 Aegis Prisms")
+	_assert(_approx(warden.boss_aegis_shield_mult, 0.45), "Living Aegis Prisms fortify non-crit damage to 0.45x")
+	for prism in warden._aegis_prisms.duplicate():
+		if is_instance_valid(prism):
+			_assert(prism.is_bumper and prism.contact_damage == 0 and prism.shard_value == 0, "Aegis Prisms must be safe 0-loot ricochet bumpers")
+			prism.take_hit(9999.0, Vector2.UP, "weapon", true, 0.0, 3, true)
+	warden._sync_aegis_prism_ward()
+	_assert(warden._state == CrystalWardenBoss.WardenState.OVERHEAT_STUN and _approx(warden.boss_aegis_shield_mult, 1.0), "Shattering both Aegis Prisms must trigger Overheat Stun")
+	warden.hp = warden.max_hp * 0.29
+	warden.take_hit(warden.max_hp * 0.08, Vector2.DOWN, "weapon", false, 0.0, 2, true)
+	_assert(warden._phase == 3, "Obsidian Warden must enter Phase 3 Eclipse Core below 28% HP")
+
+	warden.queue_free()
+	entities.queue_free()
+	arena.queue_free()
+	await get_tree().process_frame
 
 
 func _test_randomiser_and_arena() -> void:

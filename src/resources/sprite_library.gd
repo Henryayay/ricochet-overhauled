@@ -175,6 +175,12 @@ const TILE_SPECS: Dictionary = {
 		"color": Color("#22DBFF"),
 		"accent": Color("#FFFFFF"),
 	},
+	"cursed_altar": {
+		"path": SPRITE_ROOT + "cursed_altar.png",
+		"size": Vector2i(68, 68),
+		"color": Color("#7A141C"),
+		"accent": Color("#F0C256"),
+	},
 }
 
 const TRAIT_ICON_IDS: Array = [
@@ -361,7 +367,7 @@ static func get_projectile_texture(kind: String) -> Texture2D:
 	return _make_fallback_texture(spec["size"] as Vector2i, spec["color"] as Color, spec["accent"] as Color)
 
 
-## Returns arena tile Texture2D for "floor", "wall", or "bumper".
+## Returns arena tile/prop Texture2D for "floor", "wall", "bumper", or "cursed_altar".
 static func get_tile_texture(kind: String) -> Texture2D:
 	var key := kind.to_lower()
 	if not TILE_SPECS.has(key):

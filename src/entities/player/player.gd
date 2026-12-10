@@ -548,13 +548,13 @@ func fire_signature_weapon(
 	if hero_id == "bramble":
 		var pellet_count := 8 if tier >= 3 else (6 if tier == 2 else 4)
 		var spread_deg := 30.0 if tier >= 3 else (24.0 if tier == 2 else 18.0)
-		var per_pellet_dmg := (base_dmg * 1.20) / float(pellet_count)
-		var kb := 220.0 if tier >= 2 else 110.0
-		var crack := tier >= 3
+		var per_pellet_dmg := (base_dmg * 1.42) / float(pellet_count)
+		var kb := 230.0 if tier >= 2 else 125.0
+		var crack := tier >= 2
 		var slag := tier >= 3
 		for i in range(pellet_count):
 			var frac := 0.0 if pellet_count <= 1 else (float(i) / float(pellet_count - 1)) - 0.5
-			var ang := frac * deg_to_rad(spread_deg) + randf_range(-0.02, 0.02)
+			var ang := frac * deg_to_rad(spread_deg) + randf_range(-0.012, 0.012)
 			var p_dir := dir.rotated(ang)
 			var pellet: KickbackFlakPellet = FLAK_PELLET_SCRIPT.new()
 			container.add_child(pellet)

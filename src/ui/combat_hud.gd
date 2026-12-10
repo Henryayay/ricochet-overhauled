@@ -34,9 +34,19 @@ var _pause_btn: Button
 
 var _boss_container: PanelContainer
 var _boss_name_label: Label
+var _boss_hp_ghost_fill: ColorRect
 var _boss_hp_fill: ColorRect
 var _boss_hp_text: Label
 var _boss_visible_target: bool = false
+var _boss_ghost_hold: float = 0.0
+var _boss_target_width: float = 308.0
+var _boss_notch_a: ColorRect
+var _boss_notch_b: ColorRect
+
+var _boss_banner_panel: PanelContainer
+var _boss_banner_title: Label
+var _boss_banner_sub: Label
+var _boss_banner_tween: Tween = null
 
 var _traits_row: HBoxContainer
 var _fusions_row: HBoxContainer
@@ -319,6 +329,13 @@ func _build_ui() -> void:
 	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_track.add_child(bar_bg)
 
+	_boss_hp_ghost_fill = ColorRect.new()
+	_boss_hp_ghost_fill.position = Vector2(0, 0)
+	_boss_hp_ghost_fill.size = Vector2(308, 5)
+	_boss_hp_ghost_fill.color = Color(1.0, 0.86, 0.34, 0.92)
+	_boss_hp_ghost_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_track.add_child(_boss_hp_ghost_fill)
+
 	_boss_hp_fill = ColorRect.new()
 	_boss_hp_fill.position = Vector2(0, 0)
 	_boss_hp_fill.size = Vector2(308, 5)
@@ -326,12 +343,47 @@ func _build_ui() -> void:
 	_boss_hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_track.add_child(_boss_hp_fill)
 
-	var notch := ColorRect.new()
-	notch.position = Vector2(153, -1)
-	notch.size = Vector2(2, 7)
-	notch.color = UITheme.GOLD_BRIGHT
-	notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar_track.add_child(notch)
+	_boss_notch_a = ColorRect.new()
+	_boss_notch_a.position = Vector2(169, -1)
+	_boss_notch_a.size = Vector2(2, 7)
+	_boss_notch_a.color = UITheme.GOLD_BRIGHT
+	_boss_notch_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_track.add_child(_boss_notch_a)
+
+	_boss_notch_b = ColorRect.new()
+	_boss_notch_b.position = Vector2(86, -1)
+	_boss_notch_b.size = Vector2(2, 7)
+	_boss_notch_b.color = UITheme.GOLD_BRIGHT
+	_boss_notch_b.visible = false
+	_boss_notch_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_track.add_child(_boss_notch_b)
+
+	# 3b. Non-blocking FromSoftware-inspired Cinematic Boss Awakening / Phase Banner
+	_boss_banner_panel = PanelContainer.new()
+	_boss_banner_panel.position = Vector2(24, 74)
+	_boss_banner_panel.size = Vector2(312, 36)
+	_boss_banner_panel.visible = false
+	_boss_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.apply_surface_style(_boss_banner_panel, "elevated", 6, 10, 4, UITheme.GOLD)
+	_root.add_child(_boss_banner_panel)
+
+	var banner_vb := VBoxContainer.new()
+	banner_vb.add_theme_constant_override("separation", 1)
+	banner_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	banner_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_banner_panel.add_child(banner_vb)
+
+	_boss_banner_title = Label.new()
+	_boss_banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_arcade_sub_label(_boss_banner_title, 11, UITheme.GOLD_BRIGHT)
+	_boss_banner_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_vb.add_child(_boss_banner_title)
+
+	_boss_banner_sub = Label.new()
+	_boss_banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_ui_label(_boss_banner_sub, 8, UITheme.TEXT_SECONDARY, true)
+	_boss_banner_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_vb.add_child(_boss_banner_sub)
 
 	# 4. Bottom Unobtrusive Equipped Badges Strip (tucked cleanly along bottom margin)
 	_traits_row = HBoxContainer.new()
@@ -512,6 +564,8 @@ func _connect_signals() -> void:
 		RunManager.traits_changed.connect(_on_traits_changed)
 	if not RunManager.boss_hp_changed.is_connected(_on_boss_hp_changed):
 		RunManager.boss_hp_changed.connect(_on_boss_hp_changed)
+	if RunManager.has_signal("boss_banner_requested") and not RunManager.boss_banner_requested.is_connected(_on_boss_banner_requested):
+		RunManager.boss_banner_requested.connect(_on_boss_banner_requested)
 	if RunManager.has_signal("floor_modifiers_changed") and not RunManager.floor_modifiers_changed.is_connected(_on_floor_modifiers_changed):
 		RunManager.floor_modifiers_changed.connect(_on_floor_modifiers_changed)
 
@@ -520,6 +574,12 @@ func _process(delta: float) -> void:
 	if _hearts_widget != null and _hearts_widget.god_mode != RunManager.god_mode:
 		_hearts_widget.god_mode = RunManager.god_mode
 		_hearts_widget.queue_redraw()
+
+	if _boss_hp_ghost_fill != null and _boss_container != null and _boss_container.visible:
+		if _boss_ghost_hold > 0.0:
+			_boss_ghost_hold = maxf(0.0, _boss_ghost_hold - delta)
+		elif _boss_hp_ghost_fill.size.x > _boss_target_width:
+			_boss_hp_ghost_fill.size.x = maxf(_boss_target_width, _boss_hp_ghost_fill.size.x - 185.0 * delta)
 
 	if _hint_active and not get_tree().paused:
 		_hint_timer -= delta
@@ -645,6 +705,8 @@ func _on_relic_shards_changed(run_shards: int) -> void:
 
 func _on_boss_hp_changed(boss_name: String, current_hp: float, max_hp: float, active: bool) -> void:
 	if not active:
+		if _boss_banner_panel != null:
+			_boss_banner_panel.visible = false
 		if _boss_visible_target:
 			_boss_visible_target = false
 			var tw := create_tween()
@@ -655,7 +717,8 @@ func _on_boss_hp_changed(boss_name: String, current_hp: float, max_hp: float, ac
 			)
 		return
 
-	if not _boss_visible_target:
+	var is_fresh_open := not _boss_visible_target
+	if is_fresh_open:
 		_boss_visible_target = true
 		if _floor_toast_panel != null:
 			_floor_toast_panel.visible = false
@@ -664,12 +727,59 @@ func _on_boss_hp_changed(boss_name: String, current_hp: float, max_hp: float, ac
 		var tw := create_tween()
 		tw.tween_property(_boss_container, "modulate:a", 1.0, 0.20)
 
-	_boss_name_label.text = boss_name.to_upper()
+	var upper_name := boss_name.to_upper()
+	_boss_name_label.text = upper_name
+	var is_warden := upper_name.contains("WARDEN")
+	if _boss_notch_a != null and _boss_notch_b != null:
+		if is_warden:
+			_boss_notch_a.position.x = roundf(308.0 * 0.62) - 1.0
+			_boss_notch_b.position.x = roundf(308.0 * 0.28) - 1.0
+			_boss_notch_b.visible = true
+		else:
+			_boss_notch_a.position.x = roundf(308.0 * 0.55) - 1.0
+			_boss_notch_b.visible = false
+
 	var clamped_hp := maxf(current_hp, 0.0)
 	var ratio := clampf(clamped_hp / maxf(max_hp, 1.0), 0.0, 1.0)
-	_boss_hp_fill.size.x = 308.0 * ratio
-	_boss_hp_fill.color = UITheme.CRIMSON if ratio > 0.5 else UITheme.EMBER_BRIGHT
+	var new_w := 308.0 * ratio
+	if is_fresh_open or (_boss_hp_ghost_fill != null and new_w > _boss_hp_ghost_fill.size.x):
+		if _boss_hp_ghost_fill != null:
+			_boss_hp_ghost_fill.size.x = new_w
+		_boss_ghost_hold = 0.0
+	elif _boss_hp_ghost_fill != null and new_w < _boss_target_width - 1.5:
+		_boss_ghost_hold = 0.24
+	_boss_target_width = new_w
+	_boss_hp_fill.size.x = new_w
+	if is_warden and ratio <= 0.28:
+		_boss_hp_fill.color = UITheme.VIOLET
+	elif ratio <= (0.62 if is_warden else 0.55):
+		_boss_hp_fill.color = UITheme.EMBER_BRIGHT
+	else:
+		_boss_hp_fill.color = UITheme.CRIMSON
 	_boss_hp_text.text = "%d / %d" % [int(ceilf(clamped_hp)), int(ceilf(max_hp))]
+
+
+func _on_boss_banner_requested(title: String, subtitle: String, accent_color: Color) -> void:
+	if _boss_banner_panel == null:
+		return
+	UITheme.apply_surface_style(_boss_banner_panel, "elevated", 6, 10, 4, accent_color)
+	_boss_banner_title.text = title.to_upper()
+	UITheme.apply_arcade_sub_label(_boss_banner_title, 11, accent_color)
+	_boss_banner_sub.text = subtitle
+	_boss_banner_sub.visible = subtitle != ""
+
+	if _boss_banner_tween != null and _boss_banner_tween.is_valid():
+		_boss_banner_tween.kill()
+	_boss_banner_panel.visible = true
+	_boss_banner_panel.modulate.a = 0.0
+	_boss_banner_tween = create_tween()
+	_boss_banner_tween.tween_property(_boss_banner_panel, "modulate:a", 1.0, 0.18)
+	_boss_banner_tween.tween_interval(1.35)
+	_boss_banner_tween.tween_property(_boss_banner_panel, "modulate:a", 0.0, 0.32)
+	_boss_banner_tween.tween_callback(func() -> void:
+		if _boss_banner_panel != null:
+			_boss_banner_panel.visible = false
+	)
 
 
 func _layout_for_viewport() -> void:
@@ -690,6 +800,8 @@ func _layout_for_viewport() -> void:
 		_header.position = Vector2(0.0, top_in + 3.0)
 	if _boss_container != null:
 		_boss_container.position = Vector2(16.0, top_in + 42.0)
+	if _boss_banner_panel != null:
+		_boss_banner_panel.position = Vector2(24.0, top_in + 74.0)
 	if _floor_toast_panel != null:
 		_floor_toast_panel.position = Vector2(34.0, top_in + 42.0)
 	if _traits_row != null:

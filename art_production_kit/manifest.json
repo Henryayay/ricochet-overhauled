@@ -1,0 +1,465 @@
+{
+  "project": "Ricochet Zero",
+  "engine": "Godot 4.7 (GL Compatibility, canvas_items, Nearest texture filter)",
+  "viewport": {
+    "logical_width": 360,
+    "logical_height": 640,
+    "orientation": "portrait"
+  },
+  "art_direction": {
+    "style": "Gritty Dark-Fantasy Pixel Art (Dead Cells / Enter the Gungeon inspired)",
+    "outline_color": "#08060A",
+    "three_layer_contrast_rule": {
+      "layer_1_ground": "Desaturated dark stone/masonry (#161418-#3B353D), low luminance so combat stays readable",
+      "layer_2_heroes_and_friendly": "High-value focal silhouettes, hero accents, dynamic 1px charge outline shader",
+      "layer_3_enemy_danger": "Exclusive Crimson (#CE2B28/#FF3B30) & Hot Magenta (#FF2E7E) with White/Ember cores"
+    }
+  },
+  "characters": [
+    {
+      "id": "kip",
+      "display_name": "Vael",
+      "title": "Precision Sniper-Assassin",
+      "status": "playable",
+      "file": "assets/sprites/kip_sheet.png",
+      "sheet_size": [
+        192,
+        32
+      ],
+      "frame_size": [
+        32,
+        32
+      ],
+      "frames": 6,
+      "animations": {
+        "idle_focus": [
+          0,
+          1
+        ],
+        "flight_dash": [
+          2,
+          3
+        ],
+        "wall_squish": [
+          4
+        ],
+        "brake_fire": [
+          5
+        ]
+      },
+      "default_facing": "+X (right); engine uses flip_h when moving left",
+      "collision_radius_px": 12,
+      "safe_padding_px": 1,
+      "accent_hex": "#73D1EB",
+      "secondary_hex": "#EBB857",
+      "weapon": "Runed Rail-Lance"
+    },
+    {
+      "id": "bramble",
+      "display_name": "Torin",
+      "title": "Heavy Recoil-Brawler",
+      "status": "playable",
+      "file": "assets/sprites/bramble_sheet.png",
+      "sheet_size": [
+        192,
+        32
+      ],
+      "frame_size": [
+        32,
+        32
+      ],
+      "frames": 6,
+      "animations": {
+        "idle_focus": [
+          0,
+          1
+        ],
+        "flight_dash": [
+          2,
+          3
+        ],
+        "wall_squish": [
+          4
+        ],
+        "brake_fire": [
+          5
+        ]
+      },
+      "default_facing": "+X (right); engine uses flip_h when moving left",
+      "collision_radius_px": 12,
+      "safe_padding_px": 1,
+      "accent_hex": "#EB572E",
+      "secondary_hex": "#F5B842",
+      "weapon": "Cinder Blunderbuss"
+    },
+    {
+      "id": "vesper",
+      "display_name": "Vesper",
+      "title": "The Blood-Moon Blade",
+      "status": "wip_unplayable",
+      "file": "assets/sprites/vesper_sheet.png",
+      "sheet_size": [
+        192,
+        32
+      ],
+      "frame_size": [
+        32,
+        32
+      ],
+      "frames": 6,
+      "animations": {
+        "idle_focus": [
+          0,
+          1
+        ],
+        "flight_dash": [
+          2,
+          3
+        ],
+        "wall_squish": [
+          4
+        ],
+        "brake_fire": [
+          5
+        ]
+      },
+      "default_facing": "+X (right)",
+      "collision_radius_px": 12,
+      "safe_padding_px": 1,
+      "accent_hex": "#B85CE0",
+      "secondary_hex": "#EBE0F0",
+      "weapon": "Obsidian Chakrams"
+    },
+    {
+      "id": "volt",
+      "display_name": "Marrow",
+      "title": "The Iron Reliquary",
+      "status": "wip_unplayable",
+      "file": "assets/sprites/volt_sheet.png",
+      "sheet_size": [
+        192,
+        32
+      ],
+      "frame_size": [
+        32,
+        32
+      ],
+      "frames": 6,
+      "animations": {
+        "idle_focus": [
+          0,
+          1
+        ],
+        "flight_dash": [
+          2,
+          3
+        ],
+        "wall_squish": [
+          4
+        ],
+        "brake_fire": [
+          5
+        ]
+      },
+      "default_facing": "+X (right)",
+      "collision_radius_px": 12,
+      "safe_padding_px": 1,
+      "accent_hex": "#EBAD38",
+      "secondary_hex": "#52D1C2",
+      "weapon": "Storm Pylons"
+    }
+  ],
+  "enemies": [
+    {
+      "id": "shadow_bat",
+      "display_name": "Shadow Bat (Crypt Razorwing)",
+      "role": "Swarmer",
+      "file": "assets/sprites/shadow_bat.png",
+      "sheet_size": [
+        48,
+        24
+      ],
+      "frame_size": [
+        24,
+        24
+      ],
+      "frames": 2,
+      "fps": 5,
+      "collision_radius_px": 10,
+      "rotate_sprite_to_facing": false,
+      "has_front_shield": false
+    },
+    {
+      "id": "shield_slime",
+      "display_name": "Ironclad Vanguard",
+      "role": "Front Shield",
+      "file": "assets/sprites/shield_slime.png",
+      "sheet_size": [
+        64,
+        32
+      ],
+      "frame_size": [
+        32,
+        32
+      ],
+      "frames": 2,
+      "fps": 5,
+      "collision_radius_px": 14,
+      "rotate_sprite_to_facing": true,
+      "has_front_shield": true,
+      "orientation_rule": "Top-down facing RIGHT (+X). Heavy shield on +X, exposed glowing weak-spot core on -X."
+    },
+    {
+      "id": "rune_totem",
+      "display_name": "Cursed Obelisk (Rune Totem)",
+      "role": "Live Bumper",
+      "file": "assets/sprites/rune_totem.png",
+      "sheet_size": [
+        56,
+        28
+      ],
+      "frame_size": [
+        28,
+        28
+      ],
+      "frames": 2,
+      "fps": 5,
+      "collision_radius_px": 14,
+      "rotate_sprite_to_facing": false,
+      "has_front_shield": false
+    },
+    {
+      "id": "lantern_eye",
+      "display_name": "Brazier Watcher (Lantern-Eye)",
+      "role": "Sniper",
+      "file": "assets/sprites/lantern_eye.png",
+      "sheet_size": [
+        48,
+        24
+      ],
+      "frame_size": [
+        24,
+        24
+      ],
+      "frames": 2,
+      "fps": 5,
+      "collision_radius_px": 11,
+      "rotate_sprite_to_facing": false,
+      "has_front_shield": false
+    },
+    {
+      "id": "puffer_shroom",
+      "display_name": "Spiked Caltrop Fiend (Puffer-Shroom)",
+      "role": "Spiked Hazard",
+      "file": "assets/sprites/puffer_shroom.png",
+      "sheet_size": [
+        48,
+        24
+      ],
+      "frame_size": [
+        24,
+        24
+      ],
+      "frames": 2,
+      "fps": 5,
+      "collision_radius_px": 12,
+      "rotate_sprite_to_facing": false,
+      "has_front_shield": false
+    },
+    {
+      "id": "royal_slime",
+      "display_name": "Dread Ironlord",
+      "role": "Wave 5 Mini-Boss",
+      "file": "assets/sprites/royal_slime.png",
+      "sheet_size": [
+        88,
+        44
+      ],
+      "frame_size": [
+        44,
+        44
+      ],
+      "frames": 2,
+      "fps": 5,
+      "collision_radius_px": 21,
+      "rotate_sprite_to_facing": true,
+      "has_front_shield": true,
+      "orientation_rule": "Top-down facing RIGHT (+X). Spiked kite shield on +X, exposed molten/cyan core on -X."
+    },
+    {
+      "id": "crystal_warden",
+      "display_name": "The Obsidian Warden",
+      "role": "Wave 10 Sector Boss",
+      "file": "assets/sprites/crystal_warden.png",
+      "sheet_size": [
+        128,
+        64
+      ],
+      "frame_size": [
+        64,
+        64
+      ],
+      "frames": 2,
+      "fps": 5,
+      "collision_radius_px": 28,
+      "rotate_sprite_to_facing": true,
+      "has_front_shield": true,
+      "orientation_rule": "Top-down facing RIGHT (+X). Obsidian shield plates on +X, exposed rear arcane crystal battery on -X."
+    }
+  ],
+  "arena": {
+    "sector_id": "sector_1",
+    "display_name": "Mossy Rune Pit / Dark Crypt Vault",
+    "playable_rect": {
+      "x": 16,
+      "y": 44,
+      "width": 328,
+      "height": 560
+    },
+    "chamfer_size_px": 34,
+    "wall_thickness_px": 48,
+    "outer_backdrop_rect": {
+      "x": -128,
+      "y": -256,
+      "width": 616,
+      "height": 1152
+    },
+    "safe_lanes": {
+      "top_hud_y": [
+        0,
+        44
+      ],
+      "boss_bar_y": [
+        44,
+        74
+      ],
+      "bottom_margin_y": [
+        608,
+        640
+      ]
+    },
+    "tiles": [
+      {
+        "id": "floor",
+        "file": "assets/sprites/tile_floor.png",
+        "size": [
+          32,
+          32
+        ],
+        "seamless": true,
+        "engine_tint": [
+          0.84,
+          0.8,
+          0.76
+        ]
+      },
+      {
+        "id": "wall",
+        "file": "assets/sprites/tile_wall.png",
+        "size": [
+          32,
+          32
+        ],
+        "seamless": true,
+        "engine_tint": [
+          0.76,
+          0.72,
+          0.68
+        ]
+      },
+      {
+        "id": "bumper",
+        "file": "assets/sprites/tile_bumper.png",
+        "size": [
+          28,
+          28
+        ],
+        "seamless": false,
+        "collision_radius_px": 15
+      }
+    ],
+    "layout_presets": [
+      "classic_crypt",
+      "twin_pillars",
+      "diamond_vault",
+      "funnel_gates",
+      "cross_bastion",
+      "prism_triad"
+    ],
+    "planned_future_zones": [
+      {
+        "id": "sector_2",
+        "name": "Clockwork Pinball Crypt",
+        "theme": "Brass-tiled portrait vault, gear-etched masonry, fixed elastic rune bumpers, side wall wind vents"
+      },
+      {
+        "id": "sector_3",
+        "name": "Arcane Prism Sanctum",
+        "theme": "Obsidian-and-amethyst sanctuary, toggling reflective crystal beams, central gravity well"
+      }
+    ]
+  },
+  "palette_hex": {
+    "ink": {
+      "OUTLINE": "#08060A",
+      "INK_DARK": "#120E14",
+      "WHITE": "#FFF7E8"
+    },
+    "stone": [
+      "#161418",
+      "#1F1C21",
+      "#2A262C",
+      "#3B353D",
+      "#524A52"
+    ],
+    "iron_steel": [
+      "#1B1D22",
+      "#2E3138",
+      "#4B505A",
+      "#767D8A",
+      "#B6BECB"
+    ],
+    "cloak_slate": [
+      "#15171F",
+      "#232734",
+      "#363D4F",
+      "#535D75"
+    ],
+    "bone": [
+      "#786E62",
+      "#B8AB98",
+      "#E6DCC8"
+    ],
+    "crimson_danger": [
+      "#4A0E12",
+      "#8C191F",
+      "#CE2B28",
+      "#FF5D47",
+      "#FF2E7E",
+      "#FF3B30"
+    ],
+    "ember": [
+      "#6E240B",
+      "#C24914",
+      "#F58220",
+      "#FFD166"
+    ],
+    "gold": [
+      "#6E4B16",
+      "#B8862D",
+      "#F2C96B"
+    ],
+    "cyan": [
+      "#16485A",
+      "#3898B0",
+      "#8BE3F2",
+      "#22DBFF"
+    ],
+    "violet": [
+      "#201228",
+      "#3D214C",
+      "#68397E",
+      "#A668C4"
+    ]
+  }
+}
