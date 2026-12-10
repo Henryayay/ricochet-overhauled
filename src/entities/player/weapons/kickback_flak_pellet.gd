@@ -13,10 +13,12 @@ var explosive_slag: bool = false
 var wall_bounces_left: int = 1
 var bounces_used: int = 0
 
-var _lifetime: float = 0.44
+var _lifetime: float = 0.54
 var _age: float = 0.0
 var _tex: Texture2D = null
 var _consumed: bool = false
+var _swarmer_pierces_left: int = 0
+var _hit_ids: Dictionary = {}
 
 
 func setup(
@@ -38,8 +40,10 @@ func setup(
 	explosive_slag = slag_explode
 	wall_bounces_left = maxi(0, p_wall_bounces)
 	bounces_used = 0
-	speed = randf_range(560.0, 660.0) * (1.08 if tier >= 3 else 1.0)
-	_lifetime = 0.56 if tier >= 3 else (0.48 if tier == 2 else 0.42)
+	_swarmer_pierces_left = 1 if tier >= 2 else 0
+	_hit_ids.clear()
+	speed = randf_range(615.0, 695.0) * (1.08 if tier >= 3 else 1.0)
+	_lifetime = 0.68 if tier >= 3 else (0.60 if tier == 2 else 0.54)
 	rotation = direction.angle()
 	z_index = 17
 
@@ -74,7 +78,7 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 		return
 
-	speed = maxf(240.0, speed * (1.0 - delta * 1.15))
+	speed = maxf(320.0, speed * (1.0 - delta * 0.72))
 	var prev_pos := global_position
 	var next_pos := prev_pos + direction * speed * delta
 
@@ -102,8 +106,8 @@ func _bounce_off_wall(hit_pos: Vector2, normal: Vector2, wall_collider: Variant)
 	direction = direction.bounce(n).normalized()
 	rotation = direction.angle()
 	global_position = hit_pos + n * 2.5
-	_lifetime += 0.16
-	speed = maxf(speed * 0.94, 420.0)
+	_lifetime += 0.22
+	speed = maxf(speed * 0.95, 460.0)
 	if is_instance_valid(wall_collider) and wall_collider.has_method("pulse_impact"):
 		wall_collider.call("pulse_impact")
 	VFXManager.spawn_burst(hit_pos, Color(1.0, 0.84, 0.28), 5, 125.0, n, 110.0)
@@ -120,11 +124,22 @@ func _on_body_entered(body: Node2D) -> void:
 			_detonate_at(global_position, -direction, null)
 		return
 	if body.is_in_group("enemies"):
-		_consumed = true
+		var body_id := body.get_instance_id()
+		if _hit_ids.has(body_id):
+			return
+		_hit_ids[body_id] = true
 		var is_bank := bounces_used >= 1
+		var hit_dmg := damage
+		if is_bank:
+			hit_dmg *= (1.0 + 0.18 * float(bounces_used))
+		elif _age <= 0.16:
+			# Close-quarters Cinder point-blank bonus (+18% at muzzle, tapering smoothly to 1.0x by ~95px)
+			var pb_t := 1.0 - clampf(_age / 0.16, 0.0, 1.0)
+			hit_dmg *= (1.0 + 0.18 * pb_t)
+		var is_swarmer := bool(body.get("is_swarmer"))
 		var result := {}
 		if body.has_method("take_hit"):
-			result = body.take_hit(damage, direction, "weapon", can_crack_shield, knockback, charge_tier, is_bank)
+			result = body.take_hit(hit_dmg, direction, "weapon", can_crack_shield, knockback, charge_tier, is_bank)
 		if not bool(result.get("blocked", false)):
 			var tree := get_tree()
 			if tree != null:
@@ -134,6 +149,11 @@ func _on_body_entered(body: Node2D) -> void:
 				_apply_slag_explosion(body.global_position, body)
 			else:
 				VFXManager.spawn_burst(global_position, Color(1.0, 0.82, 0.28) if is_bank else Color(1.0, 0.58, 0.22), 5, 115.0, -direction, 120.0)
+		if is_swarmer and bool(result.get("killed", false)) and _swarmer_pierces_left > 0:
+			_swarmer_pierces_left -= 1
+			damage *= 0.65
+			return
+		_consumed = true
 		queue_free()
 
 

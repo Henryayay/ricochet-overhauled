@@ -35,6 +35,14 @@ func _ready() -> void:
 	_synthesize_all()
 
 
+func _exit_tree() -> void:
+	for p in _players:
+		if is_instance_valid(p):
+			p.stop()
+			p.stream = null
+	_streams.clear()
+
+
 func _setup_bus() -> void:
 	_sfx_bus_idx = AudioServer.get_bus_index("SFX")
 	if _sfx_bus_idx < 0:
@@ -88,6 +96,8 @@ func get_sfx_volume() -> float:
 
 
 func _play_stream(key: String, volume_db: float = -4.0, pitch_scale: float = 1.0) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	if not _streams.has(key) or _players.is_empty():
 		return
 	var min_gap: int = int(THROTTLED_SFX_MSEC.get(key, 0))
@@ -183,6 +193,18 @@ func play_graze() -> void:
 	_play_stream("graze", -4.5, randf_range(1.0, 1.18))
 
 
+func play_boss_roar(pitch_scale: float = 1.0) -> void:
+	_play_stream("boss_roar", -1.5, pitch_scale)
+
+
+func play_perilous_glint(pitch_scale: float = 1.0) -> void:
+	_play_stream("perilous_glint", -2.5, pitch_scale)
+
+
+func play_posture_break() -> void:
+	_play_stream("posture_break", -1.2, 1.0)
+
+
 func _make_wav(samples: PackedFloat32Array) -> AudioStreamWAV:
 	var bytes := PackedByteArray()
 	bytes.resize(samples.size() * 2)
@@ -219,6 +241,9 @@ func _synthesize_all() -> void:
 	_streams["ui_click"] = _synth_ui_click()
 	_streams["shockwave"] = _synth_shockwave()
 	_streams["graze"] = _synth_graze()
+	_streams["boss_roar"] = _synth_boss_roar()
+	_streams["perilous_glint"] = _synth_perilous_glint()
+	_streams["posture_break"] = _synth_posture_break()
 
 
 func _synth_bounce() -> AudioStreamWAV:
@@ -473,4 +498,56 @@ func _synth_graze() -> AudioStreamWAV:
 		var t := float(i) / float(SAMPLE_RATE)
 		var env := exp(-t * 42.0)
 		out[i] = clampf((sin(TAU * 1650.0 * t) * 0.5 + sin(TAU * 2475.0 * t) * 0.35) * env * 0.58, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_boss_roar() -> AudioStreamWAV:
+	var n := int(SAMPLE_RATE * 0.48)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 606
+	var p1 := 0.0
+	var p2 := 0.0
+	var p3 := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var attack := minf(t * 20.0, 1.0)
+		var env := attack * exp(-t * 4.4)
+		var bend := 1.0 - 0.14 * minf(t / 0.48, 1.0)
+		p1 += TAU * (73.42 * bend) / float(SAMPLE_RATE)
+		p2 += TAU * (110.0 * bend) / float(SAMPLE_RATE)
+		p3 += TAU * (146.83 * bend) / float(SAMPLE_RATE)
+		var brass := tanh((sin(p1) * 0.65 + sin(p2) * 0.48 + sin(p3) * 0.36) * 1.9)
+		var rumble := rng.randf_range(-1.0, 1.0) * 0.22 * exp(-t * 6.5)
+		out[i] = clampf((brass * 0.78 + rumble) * env * 0.86, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_perilous_glint() -> AudioStreamWAV:
+	var n := int(SAMPLE_RATE * 0.20)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var env := minf(t * 220.0, 1.0) * exp(-t * 16.0)
+		var ring := sin(TAU * 1174.66 * t) * 0.46 + sin(TAU * 1760.0 * t) * 0.36 + sin(TAU * 2637.02 * t) * 0.22
+		out[i] = clampf(ring * env * 0.76, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_posture_break() -> AudioStreamWAV:
+	var n := int(SAMPLE_RATE * 0.34)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 707
+	var sub_p := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var env := exp(-t * 9.5)
+		sub_p += TAU * (165.0 * exp(-t * 11.0) + 52.0) / float(SAMPLE_RATE)
+		var bell := sin(TAU * 784.0 * t) * 0.35 + sin(TAU * 1174.66 * t) * 0.28 + sin(TAU * 1567.98 * t) * 0.20
+		var crack := rng.randf_range(-1.0, 1.0) * exp(-t * 26.0) * 0.42
+		out[i] = clampf((sin(sub_p) * 0.55 + bell * 0.48 + crack) * env * 0.88, -1.0, 1.0)
 	return _make_wav(out)

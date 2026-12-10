@@ -95,7 +95,7 @@ static func _init_heroes() -> void:
 	bramble.bio = "Scarred dungeon sapper hauling a Cinder Blunderbuss. Blasts backward off heavy flak shells."
 	bramble.weapon_name = "Cinder Blunderbuss"
 	bramble.passive_name = "Forge Recoil"
-	bramble.passive_desc = "2 recoil flak shells per launch; wall-slams ignite Forge Recoil."
+	bramble.passive_desc = "2 recoil flak shells per launch; close blasts & wall-slams hit harder."
 	bramble.physics_tag = "Recoil Blast (-0.58x) • 2 Flak Shells"
 	bramble.playable = true
 	bramble.accent_color = Color(0.92, 0.34, 0.18)
@@ -104,7 +104,7 @@ static func _init_heroes() -> void:
 	bramble.max_launch_speed = 505.0
 	bramble.brake_damping = -0.58
 	bramble.wall_bounce_retention = 0.90
-	bramble.base_weapon_damage = 58.0
+	bramble.base_weapon_damage = 62.0
 	bramble.base_ram_damage = 40.0
 	bramble.magnet_radius = 70.0
 	bramble.focus_duration = 2.0
@@ -528,9 +528,9 @@ static func _init_enemies() -> void:
 	_add_enemy("shield_slime", "Shield-Slime", "Front Shield", 60.0, 18.0, 42.0, 18.0, 5, false, false, false, false, true, 0.35, 1, 14.0)
 	_add_enemy("rune_totem", "Rune Totem", "Live Bumper", 140.0, 35.0, 26.0, 26.0, 8, false, false, true, false, false, 0.35, 1, 15.0)
 	_add_enemy("lantern_eye", "Lantern-Eye", "Sniper", 45.0, 12.0, 54.0, 16.0, 5, false, false, false, false, false, 0.35, 1, 12.0)
-	_add_enemy("puffer_shroom", "Puffer-Shroom", "Spiked Hazard", 50.0, 14.0, 38.0, 18.0, 5, false, true, false, false, false, 0.35, 1, 12.0)
-	_add_enemy("royal_slime", "Royal Shield-Slime", "Mini-Boss", 850.0, 0.0, 48.0, 85.0, 30, false, false, false, true, true, 0.35, 1, 28.0)
-	_add_enemy("crystal_warden", "The Runic Crystal Warden", "Sector Boss", 2600.0, 0.0, 34.0, 180.0, 75, false, false, false, true, true, 0.35, 1, 38.0)
+	_add_enemy("puffer_shroom", "Puffer-Shroom", "Spiked Hazard", 28.0, 6.5, 38.0, 15.0, 2, false, true, false, false, false, 0.35, 1, 12.0)
+	_add_enemy("royal_slime", "Dread Ironlord", "Mini-Boss", 1050.0, 165.0, 50.0, 105.0, 20, false, false, false, true, true, 0.65, 1, 28.0)
+	_add_enemy("crystal_warden", "The Obsidian Warden", "Sector Boss", 2750.0, 400.0, 52.0, 220.0, 55, false, false, false, true, true, 0.65, 1, 38.0)
 
 
 static func _add_enemy(

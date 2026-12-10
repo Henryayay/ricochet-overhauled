@@ -26,6 +26,7 @@ var _closed_arena_poly: PackedVector2Array = PackedVector2Array()
 var _floor_tex: Texture2D = null
 var _wall_tex: Texture2D = null
 var _bumper_tex: Texture2D = null
+var _cursed_altar_tex: Texture2D = null
 var _rng := RandomNumberGenerator.new()
 
 
@@ -98,6 +99,7 @@ func _load_tile_textures() -> void:
 	_floor_tex = lib.call("get_tile_texture", "floor")
 	_wall_tex = lib.call("get_tile_texture", "wall")
 	_bumper_tex = lib.call("get_tile_texture", "bumper")
+	_cursed_altar_tex = lib.call("get_tile_texture", "cursed_altar")
 
 
 func _build_walls() -> void:
@@ -540,7 +542,9 @@ func spawn_cursed_altar(world_pos: Vector2, entities_root: Node = null) -> Node2
 	_cursed_altar_pos = clamped
 	var altar := _CursedAltar.new()
 	altar.global_position = clamped
-	altar.configure(entities_root, func() -> void: _cursed_altar_pos = Vector2(-999.0, -999.0))
+	if _cursed_altar_tex == null:
+		_load_tile_textures()
+	altar.configure(entities_root, func() -> void: _cursed_altar_pos = Vector2(-999.0, -999.0), _cursed_altar_tex)
 	_event_props_root.add_child(altar)
 	return altar
 
@@ -804,14 +808,18 @@ class _TempBumper extends StaticBody2D:
 class _CursedAltar extends Node2D:
 	var _entities_root: Node = null
 	var _on_consumed: Callable
+	var _tex: Texture2D = null
 	var _age: float = 0.0
 	var _warn_cd: float = 0.0
 	var _consumed: bool = false
+	var _player_near: bool = false
 
-	func configure(entities_root: Node, on_consumed: Callable) -> void:
+	func configure(entities_root: Node, on_consumed: Callable, tex: Texture2D = null) -> void:
 		_entities_root = entities_root
 		_on_consumed = on_consumed
-		z_index = 6
+		_tex = tex
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		z_index = 5
 
 	func _physics_process(delta: float) -> void:
 		if _consumed:
@@ -826,16 +834,19 @@ class _CursedAltar extends Node2D:
 			return
 		var player := tree.get_first_node_in_group("player")
 		if player == null or not is_instance_valid(player) or not (player is Node2D):
+			_player_near = false
 			return
 		var p2d := player as Node2D
-		if p2d.global_position.distance_to(global_position) <= 24.0:
+		var dist := p2d.global_position.distance_to(global_position)
+		_player_near = dist <= 68.0
+		if dist <= 24.0:
 			var cur_hp := int(player.get("hp")) if "hp" in player else RunManager.current_hp
 			var max_hp := int(player.get("max_hp")) if "max_hp" in player else RunManager.max_hp
 			if cur_hp <= 1:
 				if _warn_cd <= 0.0:
 					_warn_cd = 1.4
 					if VFXManager != null and VFXManager.has_method("spawn_damage_number"):
-						VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "NEED >1 HP!", Color(1.0, 0.42, 0.42), false)
+						VFXManager.spawn_damage_number(global_position + Vector2(0.0, -26.0), "NEED >1 HP!", Color(1.0, 0.42, 0.42), false)
 				return
 			_consumed = true
 			var new_hp := cur_hp - 1
@@ -848,10 +859,13 @@ class _CursedAltar extends Node2D:
 			if AudioManager != null and AudioManager.has_method("play_player_hurt"):
 				AudioManager.play_player_hurt()
 			if VFXManager != null:
-				VFXManager.trigger_hitstop(0.045)
-				VFXManager.add_camera_shake(0.32, Vector2.UP)
-				VFXManager.spawn_burst(global_position, Color(0.96, 0.18, 0.34), 18, 175.0, Vector2.ZERO, 360.0)
-				VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "BLOOD PACT! -1 HP", Color(1.0, 0.32, 0.42), true)
+				VFXManager.trigger_hitstop(0.05)
+				VFXManager.add_camera_shake(0.36, Vector2.UP)
+				if VFXManager.has_method("spawn_shockwave_ring"):
+					VFXManager.spawn_shockwave_ring(global_position, 72.0, Color(0.96, 0.22, 0.34), 0.32, 0.0, false)
+				VFXManager.spawn_burst(global_position, Color(0.96, 0.18, 0.34), 20, 180.0, Vector2.ZERO, 360.0)
+				VFXManager.spawn_burst(global_position, Color(1.0, 0.82, 0.32), 10, 145.0, Vector2.UP, 150.0)
+				VFXManager.spawn_damage_number(global_position + Vector2(0.0, -26.0), "BLOOD PACT! -1 HP", Color(1.0, 0.32, 0.42), true)
 			var drop_root := _entities_root if is_instance_valid(_entities_root) else get_tree().current_scene
 			if drop_root != null:
 				Pickup.spawn_into(drop_root, global_position, "fusion_core", 1.0)
@@ -860,10 +874,93 @@ class _CursedAltar extends Node2D:
 			queue_free()
 
 	func _draw() -> void:
-		var pulse := 0.5 + 0.5 * sin(_age * 5.0)
-		draw_circle(Vector2.ZERO, 19.0 + pulse * 3.0, Color(0.88, 0.14, 0.28, 0.16 + 0.10 * pulse))
-		draw_arc(Vector2.ZERO, 16.0 + pulse * 1.5, 0.0, TAU, 24, Color(0.98, 0.24, 0.38, 0.72), 1.8)
-		var base := PackedVector2Array([Vector2(-10, -6), Vector2(10, -6), Vector2(12, 8), Vector2(-12, 8)])
-		draw_colored_polygon(base, Color(0.20, 0.08, 0.12, 0.96))
-		draw_polyline(PackedVector2Array([Vector2(-10, -6), Vector2(10, -6), Vector2(12, 8), Vector2(-12, 8), Vector2(-10, -6)]), Color(0.88, 0.28, 0.42), 1.6)
-		draw_circle(Vector2(0, -1), 4.5 + pulse * 1.2, Color(1.0, 0.32, 0.46, 0.95))
+		var pulse := 0.5 + 0.5 * sin(_age * 3.8)
+		var flicker := 0.86 + 0.14 * sin(_age * 11.5) + 0.06 * sin(_age * 23.0)
+		var sigil_boost := 0.22 if _player_near else 0.0
+
+		# 1. Grounded elliptical crypt shadow & carved occult blood-hexagram floor sigil
+		draw_set_transform(Vector2(0.0, 10.0), 0.0, Vector2(1.0, 0.52))
+		draw_circle(Vector2.ZERO, 24.0, Color(0.02, 0.015, 0.025, 0.62))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Warm crimson-amber ritual brazier pool on the stone floor
+		draw_circle(Vector2(0.0, 2.0), 30.0 * flicker, Color(0.68, 0.08, 0.14, (0.10 + 0.05 * pulse + sigil_boost * 0.4) * flicker))
+		draw_circle(Vector2(0.0, 1.0), 19.0 * flicker, Color(0.92, 0.22, 0.18, (0.11 + 0.05 * pulse) * flicker))
+
+		# Carved floor hexagram (perspective-flattened 0.72y so it lies flat on the 70-deg crypt tiles!)
+		var rune_col := Color(0.84, 0.16, 0.24, 0.36 + 0.20 * pulse + sigil_boost)
+		var gold_col := Color(0.94, 0.72, 0.28, 0.26 + 0.14 * pulse + sigil_boost * 0.5)
+		draw_set_transform(Vector2(0.0, 4.0), 0.0, Vector2(1.0, 0.72))
+		draw_arc(Vector2.ZERO, 24.0, 0.0, TAU, 28, rune_col, 1.3)
+		draw_arc(Vector2.ZERO, 20.5, 0.0, TAU, 24, gold_col, 1.0)
+		var rot := _age * 0.35
+		for tri in range(2):
+			var base_a := rot + float(tri) * (PI / 3.0)
+			var tpts := PackedVector2Array()
+			for v in range(4):
+				var ang := base_a + float(v % 3) * (TAU / 3.0)
+				tpts.append(Vector2.from_angle(ang) * 20.0)
+			draw_polyline(tpts, rune_col if tri == 0 else gold_col, 1.1)
+		for k in range(8):
+			var ang := float(k) * (TAU / 8.0) - rot * 0.5
+			draw_line(Vector2.from_angle(ang) * 20.8, Vector2.from_angle(ang) * 24.2, gold_col, 1.1)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# 2. High-craft 2x pixel-art Sacrificial Blood Reliquary sprite (68x68 @ 0.5x = 34x34 world)
+		if _tex != null:
+			var sz := _tex.get_size() * 0.5
+			draw_texture_rect(_tex, Rect2(-sz * 0.5 + Vector2(0.0, -2.0), sz), false, Color.WHITE)
+		else:
+			# Crisp multi-step pixel-snapped obsidian & bone fallback if texture missing
+			draw_rect(Rect2(-15, -8, 30, 20), Color(0.09, 0.08, 0.12))
+			draw_rect(Rect2(-13, -10, 26, 16), Color(0.18, 0.16, 0.22))
+			draw_rect(Rect2(-8, -6, 16, 8), Color(0.68, 0.10, 0.16))
+
+		# 3. Twin flickering candle halos on the rear corners (-7, -14) & (+7, -14)
+		for cx_c in [-7.0, 7.0]:
+			var cf := 0.85 + 0.15 * sin(_age * 14.0 + cx_c)
+			var cpos := Vector2(cx_c, -14.0)
+			draw_circle(cpos, 5.5 * cf, Color(1.0, 0.52, 0.16, 0.20 * cf))
+			draw_rect(Rect2(roundf(cpos.x - 1.0), roundf(cpos.y - 1.0), 2.0, 2.0), Color(1.0, 0.90, 0.52, 0.92))
+
+		# 4. Levitating faceted Blood-Ruby Relic hovering above the chalice bowl
+		var bob := sin(_age * 3.2) * 2.2
+		var gem_c := Vector2(0.0, -7.5 + bob)
+		draw_circle(gem_c, 6.2 + pulse * 1.4, Color(0.96, 0.16, 0.28, 0.22 + 0.12 * pulse))
+		var diamond_outer := PackedVector2Array([
+			gem_c + Vector2(0.0, -5.0),
+			gem_c + Vector2(3.6, 0.0),
+			gem_c + Vector2(0.0, 5.0),
+			gem_c + Vector2(-3.6, 0.0),
+		])
+		var diamond_inner := PackedVector2Array([
+			gem_c + Vector2(0.0, -3.2),
+			gem_c + Vector2(2.1, 0.0),
+			gem_c + Vector2(0.0, 3.2),
+			gem_c + Vector2(-2.1, 0.0),
+		])
+		draw_colored_polygon(diamond_outer, Color(0.48, 0.05, 0.10, 0.96))
+		draw_colored_polygon(diamond_inner, Color(0.98, 0.24, 0.36, 0.98))
+		draw_polyline(PackedVector2Array([diamond_outer[0], diamond_outer[1], diamond_outer[2], diamond_outer[3], diamond_outer[0]]), Color(1.0, 0.82, 0.36, 0.88), 1.1)
+		draw_rect(Rect2(roundf(gem_c.x - 1.0), roundf(gem_c.y - 2.0), 2.0, 2.0), Color(1.0, 0.95, 0.90, 0.95))
+
+		# 5. Rising pixel-snapped crimson soul embers
+		for i in range(4):
+			var m_t := fmod(_age * 0.65 + float(i) * 0.25, 1.0)
+			var mx := roundf(sin(_age * 2.4 + float(i) * 1.9) * 8.0)
+			var my := roundf(-2.0 - m_t * 20.0)
+			var mcol := Color(1.0, 0.78, 0.32, (1.0 - m_t) * 0.82) if i == 0 else Color(0.98, 0.22, 0.34, (1.0 - m_t) * 0.85)
+			draw_rect(Rect2(mx, my, 2.0, 2.0), mcol)
+
+		# 6. Crisp proximity Blood-Pact plaque when player approaches
+		if _player_near:
+			var font := ThemeDB.fallback_font
+			if font != null:
+				var label := "BLOOD PACT • -1 HP"
+				var fsize := 7
+				var tsize := font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize)
+				var bx := -tsize.x * 0.5
+				var by := -25.0
+				draw_rect(Rect2(bx - 3.0, by - tsize.y + 1.0, tsize.x + 6.0, tsize.y + 2.0), Color(0.06, 0.04, 0.07, 0.88))
+				draw_rect(Rect2(bx - 3.0, by + 2.0, tsize.x + 6.0, 1.0), Color(0.94, 0.24, 0.34, 0.85))
+				draw_string(font, Vector2(bx, by), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(1.0, 0.84, 0.42, 0.96))

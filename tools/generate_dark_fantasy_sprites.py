@@ -1314,6 +1314,105 @@ def make_tile_bumper() -> Canvas:
     return c
 
 
+def make_cursed_altar() -> Canvas:
+    """68x68 2x top-down 70-deg Gothic Sacrificial Blood Reliquary (renders 34x34 world)."""
+    c = Canvas(68, 68)
+    cx = 34
+
+    # 1. Lower octagonal weathered obsidian plinth & front chiseled steps
+    c.shaded_poly([
+        (14, 28), (54, 28), (61, 36), (61, 51),
+        (52, 60), (16, 60), (7, 51), (7, 36),
+    ], OBSIDIAN)
+    # Front stone step risers & cracks
+    c.rect(18, 53, 32, 6, STONE[0])
+    c.rect(19, 52, 30, 4, STONE[2])
+    c.line(20, 52, 48, 52, STONE[3])
+    c.rect(21, 57, 26, 3, STONE[1])
+    c.line(22, 57, 46, 57, STONE[3])
+    for sx in (26, 34, 42):
+        c.line(sx, 52, sx, 59, OBSIDIAN[0])
+
+    # Golden corner clasps on base dais
+    for (gx, gy) in ((12, 35), (55, 35), (13, 52), (54, 52)):
+        c.rect(gx - 1, gy - 1, 3, 3, GOLD[2])
+        c.set(gx, gy, GOLD[4])
+
+    # 2. Raised sacrificial altar block (70-deg top face + chiseled front skirt)
+    c.shaded_poly([
+        (16, 36), (52, 36), (54, 48), (14, 48),
+    ], STONE)
+    c.rect(16, 42, 36, 7, OBSIDIAN[1])
+    c.line(16, 42, 52, 42, GOLD[2])
+    c.line(15, 48, 53, 48, OBSIDIAN[0])
+
+    # Carved golden & crimson blood-pact filigree on front skirt
+    for rx in (22, 28, 40, 46):
+        c.line(rx, 44, rx, 47, GOLD[3])
+    c.poly([(31, 41), (37, 41), (35, 50), (33, 50)], CRIMSON[2])
+    c.line(34, 42, 34, 55, CRIMSON[3])
+    c.set(34, 56, CRIMSON[4])
+    c.line(29, 43, 29, 51, CRIMSON[1])
+    c.line(39, 43, 39, 50, CRIMSON[2])
+
+    # Top obsidian altar slab with gilded inner rune border
+    c.shaded_poly([
+        (17, 17), (51, 17), (54, 38), (14, 38),
+    ], OBSIDIAN)
+    c.line(18, 18, 50, 18, STONE[4])
+    c.line(17, 20, 51, 20, GOLD[2])
+    c.line(16, 36, 52, 36, GOLD[3])
+    c.line(17, 20, 16, 36, GOLD[2])
+    c.line(51, 20, 52, 36, GOLD[1])
+
+    # 3. Recessed Sacrificial Blood Chalice Basin in center of slab
+    c.shaded_ellipse(cx, 28, 12.5, 8.8, IRON)
+    c.ellipse(cx, 28, 10.2, 7.0, OBSIDIAN[0])
+    c.shaded_ellipse(cx, 28.5, 9.2, 6.0, CRIMSON, lx=-0.4, ly=-0.5, rim_dark=False)
+    # Specular blood ripples & overflowing channel spout
+    c.ellipse(cx - 2.5, 26.5, 3.6, 1.8, CRIMSON[4])
+    c.set(cx - 3, 26, WHITE)
+    c.rect(cx - 2, 34, 4, 6, CRIMSON[2])
+    c.line(cx, 33, cx, 41, CRIMSON[4])
+
+    # 4. Twin Horned Bone Skull Pillars flanking the basin
+    for side in (-1, 1):
+        kx = cx + side * 19
+        ky = 29
+        # Swept dark iron horn curving outward
+        c.line(kx + side * 2, ky - 3, kx + side * 7, ky - 8, IRON[3], 3)
+        c.line(kx + side * 7, ky - 8, kx + side * 9, ky - 12, BONE[3], 2)
+        # Sculpted bone cranium & jaw
+        c.shaded_ellipse(kx, ky, 5.2, 5.6, BONE)
+        c.rect(kx - 2, ky + 3, 5, 3, BONE[2])
+        for tx in (kx - 2, kx, kx + 2):
+            c.set(tx, ky + 5, OUTLINE)
+        # Hollow eye sockets with glowing crimson pinpoints
+        c.rect(kx - 3, ky - 1, 2, 2, OUTLINE)
+        c.rect(kx + 1, ky - 1, 2, 2, OUTLINE)
+        c.set(kx - 2 if side < 0 else kx - 3, ky - 1, CRIMSON[4])
+        c.set(kx + 2 if side > 0 else kx + 1, ky - 1, CRIMSON[4])
+
+    # 5. Twin Melted Ritual Tallow Candles on upper rear corners
+    for cx_c in (20, 48):
+        # Brass candle sconce
+        c.ellipse(cx_c, 18, 3.4, 2.0, GOLD[2])
+        c.set(cx_c - 1, 18, GOLD[4])
+        # Ivory wax pillar & drips
+        c.rect(cx_c - 2, 11, 4, 7, BONE[3])
+        c.line(cx_c - 1, 11, cx_c - 1, 17, BONE[4])
+        c.line(cx_c + 1, 12, cx_c + 1, 17, BONE[1])
+        c.set(cx_c - 2, 15, BONE[4])
+        # Wick & layered ember-white flame
+        c.set(cx_c, 10, OUTLINE)
+        c.ellipse(cx_c, 8, 2.0, 2.8, EMBER[2])
+        c.ellipse(cx_c, 8.2, 1.2, 1.8, EMBER[4])
+        c.set(cx_c, 8, WHITE)
+
+    c.outline(OUTLINE, 2)
+    return c
+
+
 def make_projectiles(out_dir: Path) -> None:
     c = Canvas(24, 10)
     c.poly([(2, 5), (16, 2), (22, 5), (16, 8)], CYAN[2])
@@ -1366,6 +1465,7 @@ def main() -> None:
         "tile_floor.png": make_tile_floor(),
         "tile_wall.png": make_tile_wall(),
         "tile_bumper.png": make_tile_bumper(),
+        "cursed_altar.png": make_cursed_altar(),
     }
     for name, canvas in assets.items():
         save_png(out / name, canvas)

@@ -20,6 +20,12 @@ var has_front_shield: bool = false
 var shield_arc_dot: float = 0.65
 var shield_cracked_timer: float = 0.0
 var _shield_hits: int = 0
+var boss_posture_max: float = 5.5
+var boss_posture_damage: float = 0.0
+var boss_aegis_shield_mult: float = 1.0
+var _perilous_flash_timer: float = 0.0
+var _perilous_flash_max: float = 0.42
+var _boss_guard_callout_cd: float = 0.0
 
 var hp: float = 30.0
 var max_hp: float = 30.0
@@ -284,6 +290,13 @@ func _physics_process(delta: float) -> void:
 		shield_cracked_timer = maxf(0.0, shield_cracked_timer - delta)
 		if shield_cracked_timer <= 0.0:
 			_force_overheat_crit = false
+	elif is_boss and boss_posture_damage > 0.0:
+		boss_posture_damage = maxf(0.0, boss_posture_damage - 0.42 * delta)
+
+	if _perilous_flash_timer > 0.0:
+		_perilous_flash_timer = maxf(0.0, _perilous_flash_timer - delta)
+	if _boss_guard_callout_cd > 0.0:
+		_boss_guard_callout_cd = maxf(0.0, _boss_guard_callout_cd - delta)
 
 	if chill_timer > 0.0:
 		chill_timer = maxf(0.0, chill_timer - delta)
@@ -589,6 +602,13 @@ func spawn_bullet(world_pos: Vector2, vel: Vector2, p_kind: String = "enemy_orb"
 	return EnemyBullet.spawn_into(root, world_pos, scaled_vel, p_kind, p_damage, self)
 
 
+func trigger_perilous_flash(duration: float = 0.42, pitch: float = 1.0) -> void:
+	_perilous_flash_max = maxf(duration, 0.1)
+	_perilous_flash_timer = _perilous_flash_max
+	if AudioManager != null and AudioManager.has_method("play_perilous_glint"):
+		AudioManager.play_perilous_glint(pitch)
+
+
 func trigger_bumper_flash() -> void:
 	_bumper_flash_timer = 0.16
 	_hit_squash = Vector2(1.25, 0.8)
@@ -639,39 +659,87 @@ func take_hit(
 
 		if shield_cracked_timer <= 0.0 and hit_dot > shield_arc_dot:
 			var shield_pos := global_position + fdir * (collision_radius + 2.0)
-			_shield_hits += 1
-			var breaks_guard := can_crack_shield or charge_tier >= 1 or _shield_hits >= 2
-			if breaks_guard:
-				_shield_hits = 0
-				shield_cracked_timer = 3.5
-				if AudioManager != null:
-					if AudioManager.has_method("play_shield_block"):
+			if is_boss:
+				var p_gain := 0.35
+				if charge_tier >= 3:
+					p_gain = 3.20
+				elif charge_tier == 2 or can_crack_shield:
+					p_gain = 1.95
+				elif charge_tier == 1:
+					p_gain = 1.05
+				if is_bank_shot:
+					p_gain += 0.85
+				boss_posture_damage += p_gain
+				if boss_posture_damage >= boss_posture_max:
+					boss_posture_damage = 0.0
+					_shield_hits = 0
+					shield_cracked_timer = 2.35
+					stun_timer = maxf(stun_timer, 0.72)
+					if AudioManager != null:
+						if AudioManager.has_method("play_posture_break"):
+							AudioManager.play_posture_break()
+						elif AudioManager.has_method("play_hit"):
+							AudioManager.play_hit(true)
+					if VFXManager != null:
+						if VFXManager.has_method("trigger_hitstop"):
+							VFXManager.trigger_hitstop(0.052)
+						if VFXManager.has_method("add_camera_shake"):
+							VFXManager.add_camera_shake(0.46, incoming_dir)
+						if VFXManager.has_method("spawn_shockwave_ring"):
+							VFXManager.spawn_shockwave_ring(global_position, collision_radius + 52.0, Color(1.0, 0.82, 0.24), 0.32, 0.0, false)
+						if VFXManager.has_method("spawn_burst"):
+							VFXManager.spawn_burst(shield_pos, Color(1.0, 0.80, 0.24), 20, 195.0, fdir, 130.0)
+						if VFXManager.has_method("spawn_damage_number"):
+							VFXManager.spawn_damage_number(global_position + Vector2(0.0, -collision_radius - 12.0), "POSTURE BROKEN!", Color(1.0, 0.88, 0.26), true)
+					mult = 0.85
+				else:
+					if AudioManager != null and AudioManager.has_method("play_shield_block"):
 						AudioManager.play_shield_block()
-					if AudioManager.has_method("play_hit"):
-						AudioManager.play_hit(true)
-				if VFXManager != null:
-					if VFXManager.has_method("trigger_hitstop"):
-						VFXManager.trigger_hitstop(0.036)
-					if VFXManager.has_method("add_camera_shake"):
-						VFXManager.add_camera_shake(0.36, incoming_dir)
-					if VFXManager.has_method("spawn_burst"):
-						VFXManager.spawn_burst(shield_pos, Color(1.0, 0.72, 0.24), 16, 175.0, fdir, 115.0)
-					if VFXManager.has_method("spawn_damage_number"):
-						VFXManager.spawn_damage_number(global_position + Vector2(0.0, -collision_radius - 10.0), "GUARD BROKEN!", Color(1.0, 0.80, 0.24), true)
-				# Shatter deals 65% damage right through and exposes the enemy for 3.5s
-				mult = 0.65
+					if VFXManager != null:
+						if VFXManager.has_method("trigger_hitstop"):
+							VFXManager.trigger_hitstop(0.014)
+						if VFXManager.has_method("spawn_burst"):
+							var p_ratio := clampf(boss_posture_damage / maxf(boss_posture_max, 1.0), 0.0, 1.0)
+							var spark_c := Color(0.82, 0.86, 0.94).lerp(Color(1.0, 0.56, 0.18), p_ratio)
+							VFXManager.spawn_burst(shield_pos, spark_c, 8, 130.0, fdir, 90.0)
+						if _boss_guard_callout_cd <= 0.0 and VFXManager.has_method("spawn_damage_number"):
+							_boss_guard_callout_cd = 0.45
+							VFXManager.spawn_damage_number(global_position + Vector2(0.0, -collision_radius - 8.0), "AEGIS", Color(0.84, 0.86, 0.94), false)
+					mult = 0.25
 			else:
-				# Chip damage (35%) + sparks instead of frustrating 0-damage brick wall
-				if AudioManager != null and AudioManager.has_method("play_shield_block"):
-					AudioManager.play_shield_block()
-				if VFXManager != null:
-					if VFXManager.has_method("trigger_hitstop"):
-						VFXManager.trigger_hitstop(0.018)
-					if VFXManager.has_method("spawn_burst"):
-						VFXManager.spawn_burst(shield_pos, Color(0.82, 0.86, 0.92), 9, 130.0, fdir, 90.0)
-					if VFXManager.has_method("spawn_damage_number"):
-						VFXManager.spawn_damage_number(global_position + Vector2(0.0, -collision_radius - 8.0), "GUARDED", Color(0.76, 0.80, 0.86), false)
-				mult = 0.35
+				_shield_hits += 1
+				var breaks_guard := can_crack_shield or charge_tier >= 1 or _shield_hits >= 2
+				if breaks_guard:
+					_shield_hits = 0
+					shield_cracked_timer = 3.5
+					if AudioManager != null:
+						if AudioManager.has_method("play_shield_block"):
+							AudioManager.play_shield_block()
+						if AudioManager.has_method("play_hit"):
+							AudioManager.play_hit(true)
+					if VFXManager != null:
+						if VFXManager.has_method("trigger_hitstop"):
+							VFXManager.trigger_hitstop(0.036)
+						if VFXManager.has_method("add_camera_shake"):
+							VFXManager.add_camera_shake(0.36, incoming_dir)
+						if VFXManager.has_method("spawn_burst"):
+							VFXManager.spawn_burst(shield_pos, Color(1.0, 0.72, 0.24), 16, 175.0, fdir, 115.0)
+						if VFXManager.has_method("spawn_damage_number"):
+							VFXManager.spawn_damage_number(global_position + Vector2(0.0, -collision_radius - 10.0), "GUARD BROKEN!", Color(1.0, 0.80, 0.24), true)
+					# Shatter deals 65% damage right through and exposes the enemy for 3.5s
+					mult = 0.65
+				else:
+					# Chip damage (35%) + sparks instead of frustrating 0-damage brick wall
+					if AudioManager != null and AudioManager.has_method("play_shield_block"):
+						AudioManager.play_shield_block()
+					if VFXManager != null:
+						if VFXManager.has_method("trigger_hitstop"):
+							VFXManager.trigger_hitstop(0.018)
+						if VFXManager.has_method("spawn_burst"):
+							VFXManager.spawn_burst(shield_pos, Color(0.82, 0.86, 0.92), 9, 130.0, fdir, 90.0)
+						if VFXManager.has_method("spawn_damage_number"):
+							VFXManager.spawn_damage_number(global_position + Vector2(0.0, -collision_radius - 8.0), "GUARDED", Color(0.76, 0.80, 0.86), false)
+					mult = 0.35
 		elif hit_dot < -0.15 or (_force_overheat_crit and shield_cracked_timer > 0.0):
 			# Rear / flank weak-spot (or Boss Overheat stun window) crit!
 			is_crit = true
@@ -708,6 +776,10 @@ func take_hit(
 			var exec_lv := int(RunManager.call("get_trait_level", "executioner_toll"))
 			if exec_lv > 0:
 				mult *= (1.0 + 0.22 * float(exec_lv))
+
+	# Boss Aegis Prism ward (reduces non-weakspot direct damage while tethered relay crystals stand)
+	if is_boss and boss_aegis_shield_mult < 0.99 and not is_crit:
+		mult *= boss_aegis_shield_mult
 
 	# Bank-Shot-Only Crit Rule: direct non-flank hits deal flat 1.0x; Bank Shots earn +20% & Bank Crits!
 	if is_bank_shot and mult >= 0.65:
@@ -1083,6 +1155,12 @@ func _draw_overlay(canvas: Node2D) -> void:
 		if shield_cracked_timer <= 0.0:
 			var shield_r := collision_radius + 3.5
 			canvas.draw_arc(Vector2.ZERO, shield_r, fang - half_arc, fang + half_arc, 18, Color(0.62, 0.84, 1.0, 0.78), 2.8)
+			if is_boss and boss_posture_damage > 0.02:
+				var p_ratio := clampf(boss_posture_damage / maxf(boss_posture_max, 1.0), 0.0, 1.0)
+				var p_half := half_arc * p_ratio
+				var p_pulse := 0.75 + 0.25 * sin(_age * 18.0) if p_ratio >= 0.65 else 1.0
+				var p_col := Color(1.0, 0.62, 0.18, 0.88).lerp(Color(1.0, 0.22, 0.18, 0.96 * p_pulse), p_ratio)
+				canvas.draw_arc(Vector2.ZERO, shield_r + 2.6, fang - p_half, fang + p_half, 16, p_col, 2.6)
 			# Rear weak-spot cyan glow
 			var back_pos := -facing_dir.normalized() * (collision_radius * 0.78)
 			var glow_pulse := 0.75 + 0.25 * sin(_age * 7.0)
@@ -1091,6 +1169,26 @@ func _draw_overlay(canvas: Node2D) -> void:
 			# Cracked / overheat golden pulse!
 			var blink := 0.55 + 0.45 * sin(_age * 16.0)
 			canvas.draw_arc(Vector2.ZERO, collision_radius + 4.5, 0.0, TAU, 22, Color(1.0, 0.84, 0.25, 0.8 * blink), 2.2)
+
+	# Sekiro-inspired Perilous Attack Glint ("!" crimson-gold star flare above boss!)
+	if _perilous_flash_timer > 0.0:
+		var pt := clampf(_perilous_flash_timer / maxf(_perilous_flash_max, 0.1), 0.0, 1.0)
+		var glint_c := Vector2(0.0, -collision_radius - 16.0)
+		var flare_len := 11.0 + (1.0 - pt) * 7.0
+		var g_col := Color(1.0, 0.20, 0.30, 0.95 * pt)
+		var core_c := Color(1.0, 0.92, 0.62, 0.98 * pt)
+		canvas.draw_circle(glint_c, 6.5 * pt, Color(1.0, 0.18, 0.28, 0.32 * pt))
+		canvas.draw_line(glint_c + Vector2(-flare_len, 0.0), glint_c + Vector2(flare_len, 0.0), g_col, 2.2)
+		canvas.draw_line(glint_c + Vector2(0.0, -flare_len * 0.75), glint_c + Vector2(0.0, flare_len * 0.75), g_col, 2.2)
+		var d_pts := PackedVector2Array([
+			glint_c + Vector2(0.0, -5.0),
+			glint_c + Vector2(4.2, 0.0),
+			glint_c + Vector2(0.0, 5.0),
+			glint_c + Vector2(-4.2, 0.0),
+		])
+		canvas.draw_colored_polygon(d_pts, Color(0.75, 0.08, 0.16, 0.95 * pt))
+		canvas.draw_rect(Rect2(glint_c.x - 1.0, glint_c.y - 3.0, 2.0, 3.5), core_c)
+		canvas.draw_rect(Rect2(glint_c.x - 1.0, glint_c.y + 1.5, 2.0, 1.5), core_c)
 
 	# Clean on-enemy Status Effect visuals (ZERO floor circles!)
 	if chill_timer > 0.0:

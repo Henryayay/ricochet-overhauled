@@ -11,7 +11,7 @@ func _configure_stats() -> void:
 	display_name = "Spiky Puffer-Shroom"
 	is_spiked = true
 	collision_radius = 12.0
-	max_hp = 50.0 + float(wave_number) * 14.0
+	max_hp = 28.0 + float(wave_number) * 6.5
 	move_speed = 52.0 + minf(float(wave_number) * 1.5, 18.0)
 	xp_value = 15.0
 	shard_value = 2
