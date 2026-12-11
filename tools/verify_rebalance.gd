@@ -31,6 +31,7 @@ func _run_all() -> void:
 
 	_test_meta_economy()
 	_test_run_progression()
+	_test_rare_rune_weighting()
 	_test_enemy_combat_and_lethality()
 	await _test_bosses_shotgun_and_altar()
 	await _test_randomiser_and_arena()
@@ -103,14 +104,25 @@ func _test_meta_economy() -> void:
 	_assert(bool(ok_t3.get("ok", false)) and int(ok_t3.get("tier", 0)) == 3, "T2->T3 succeeds with Shards+BP")
 	_assert(MetaManager.relic_shards == shd2 - 130 and MetaManager.blueprints == 3, "T2->T3 deducts 130 SHD + 2 BP")
 
+	_assert(MetaManager.are_rare_runes_unlocked(), "Rare Runes must be available from Run 1 (T0)")
+	_assert(_approx(MetaManager.get_rare_rune_weight(), 0.15), "Apothecary T0 rare rune weight should be 0.15")
+	_assert(_approx(MetaManager.get_evolution_pair_chance(), 0.25), "Apothecary T0 evo pair chance should be 0.25")
+	_assert(MetaManager.get_max_rune_slots() == 3, "Apothecary T0 starts with 3 Rune slots")
+
+	MetaManager.town_buildings["10,10"] = {"type": "apothecary", "tier": 1}
+	_assert(_approx(MetaManager.get_rare_rune_weight(), 0.25) and _approx(MetaManager.get_evolution_pair_chance(), 0.32), "Apothecary T1 rare weight 0.25 / evo pair 0.32")
 	MetaManager.town_buildings["10,10"] = {"type": "apothecary", "tier": 2}
-	_assert(MetaManager.get_max_rune_slots() == 3 and not MetaManager.are_rare_runes_unlocked(), "Apothecary T2 should NOT unlock 4th slot or Rare Runes")
+	_assert(MetaManager.get_max_rune_slots() == 3 and MetaManager.are_rare_runes_unlocked(), "Apothecary T2 keeps 3 slots")
+	_assert(_approx(MetaManager.get_rare_rune_weight(), 0.38) and _approx(MetaManager.get_evolution_pair_chance(), 0.40), "Apothecary T2 rare weight 0.38 / evo pair 0.40")
 	MetaManager.town_buildings["10,10"] = {"type": "apothecary", "tier": 3}
-	_assert(MetaManager.get_max_rune_slots() == 4 and MetaManager.are_rare_runes_unlocked() and not MetaManager.are_apex_hybrids_unlocked(), "Apothecary T3 unlocks 4th slot+Rare but NOT Apex")
+	_assert(MetaManager.get_max_rune_slots() == 4 and not MetaManager.are_apex_hybrids_unlocked(), "Apothecary T3 unlocks 4th slot but NOT Apex")
+	_assert(_approx(MetaManager.get_rare_rune_weight(), 0.55) and _approx(MetaManager.get_evolution_pair_chance(), 0.48), "Apothecary T3 rare weight 0.55 / evo pair 0.48")
 	MetaManager.town_buildings["10,10"] = {"type": "apothecary", "tier": 4}
 	_assert(MetaManager.are_apex_hybrids_unlocked() and MetaManager.get_max_rune_slots() == 4, "Apothecary T4 unlocks Apex Hybrids")
+	_assert(_approx(MetaManager.get_rare_rune_weight(), 0.75) and _approx(MetaManager.get_evolution_pair_chance(), 0.56), "Apothecary T4 rare weight 0.75 / evo pair 0.56")
 	MetaManager.town_buildings["10,10"] = {"type": "apothecary", "tier": 5}
 	_assert(MetaManager.get_max_rune_slots() == 5, "Apothecary T5 unlocks 5th Rune slot")
+	_assert(_approx(MetaManager.get_rare_rune_weight(), 1.00) and _approx(MetaManager.get_evolution_pair_chance(), 0.65), "Apothecary T5 rare weight 1.00 / evo pair 0.65")
 
 	MetaManager.town_buildings["11,10"] = {"type": "church", "tier": 3}
 	_assert(not MetaManager.has_blood_shield_perk(), "Church T3 should NOT unlock Blood Shield")
@@ -152,6 +164,62 @@ func _test_run_progression() -> void:
 	_assert(RunManager.execute_fusion("crimson_sovereign"), "Forge Crimson Sovereign Apex")
 	_assert(RunManager.get_used_rune_slots() == 1, "Apex Hybrid occupies 1 Rune slot")
 	_assert(RunManager.get_max_charge_tier() == 4, "Crimson Sovereign unlocks Charge T4")
+
+
+func _test_rare_rune_weighting() -> void:
+	seed(42)
+	MetaManager._init_empty_town()
+	RunManager.start_run("kip")
+
+	var draft := DraftOverlay.new()
+	var avail_runes := DataRegistry.get_available_runes(MetaManager.are_rare_runes_unlocked())
+	_assert(avail_runes.size() == 8, "All 8 Runes including 2 Rare Runes must be available at T0, got %d" % avail_runes.size())
+
+	var vamp := DataRegistry.get_trait("vampiric_rune")
+	var fang := DataRegistry.get_trait("crimson_fang")
+	_assert(_approx(draft._get_rune_draft_weight(vamp, 0.15), 0.15), "Rare Rune weight at T0 should be 0.15")
+	_assert(_approx(draft._get_rune_draft_weight(fang, 0.15), 1.0), "Standard Rune weight should be 1.0")
+	_assert(_approx(draft._get_rune_draft_weight(vamp, 1.00), 1.0), "Rare Rune weight at T5 should equal standard (1.0)")
+
+	var rare_first_t0 := 0
+	var rare_first_t5 := 0
+	var trials := 600
+	for _i in range(trials):
+		var ord_t0: Array[TraitData] = draft._build_weighted_rune_order(avail_runes, 0.15)
+		if not ord_t0.is_empty() and ord_t0[0].is_rare:
+			rare_first_t0 += 1
+		var ord_t5: Array[TraitData] = draft._build_weighted_rune_order(avail_runes, 1.00)
+		if not ord_t5.is_empty() and ord_t5[0].is_rare:
+			rare_first_t5 += 1
+
+	_assert(rare_first_t0 > 0 and rare_first_t0 < 72, "T0 first-pick Rare count over 600 rolls should be >0 and <12%%, got %d" % rare_first_t0)
+	_assert(rare_first_t5 >= 108 and rare_first_t5 <= 192, "T5 first-pick Rare count over 600 rolls should be ~25%% (108-192), got %d" % rare_first_t5)
+
+	# Verify Rare-only partner scaling (owning vampiric_rune does not bypass rare_weight for executioner_brand)
+	RunManager.add_or_upgrade_rune("vampiric_rune")
+	var partner_seen_t0 := 0
+	for _j in range(400):
+		draft._generate_offers()
+		for offer in draft._current_offers:
+			if str(offer.get("kind", "")) == "trait":
+				var td: TraitData = offer.get("trait", null)
+				if td != null and td.id == "executioner_brand":
+					partner_seen_t0 += 1
+
+	MetaManager.town_buildings["10,10"] = {"type": "apothecary", "tier": 5}
+	var partner_seen_t5 := 0
+	for _k in range(400):
+		draft._generate_offers()
+		for offer in draft._current_offers:
+			if str(offer.get("kind", "")) == "trait":
+				var td: TraitData = offer.get("trait", null)
+				if td != null and td.id == "executioner_brand":
+					partner_seen_t5 += 1
+
+	_assert(partner_seen_t0 > 0 and partner_seen_t0 < 80, "T0 Rare-only Evo partner offer rate should stay low (<20%%), got %d/400" % partner_seen_t0)
+	_assert(partner_seen_t5 > 200, "T5 Rare Evo partner offer rate should exceed 50%%, got %d/400" % partner_seen_t5)
+
+	draft.free()
 
 
 func _test_enemy_combat_and_lethality() -> void:
