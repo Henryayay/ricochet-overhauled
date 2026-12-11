@@ -205,10 +205,10 @@ A three-act ancient obsidian-and-gold reliquary sovereign testing every kinetic 
 
 ### 5.1 Dual-Track Slot Economy & 2-Tier Evolution Loop
 Runs split upgrades into two independent tracks in `RunManager` and `DraftOverlay`:
-- **Active Runes** (`3` base slots, expanding to `4` at **Apothecary T3** and `5` at **Apothecary T5**): On-hit, bounce, echo, and void-control status/damage engines (`Lv. 1–3`). Two Rare Runes unlock at **Apothecary T3**.
+- **Active Runes** (`3` base slots, expanding to `4` at **Apothecary T3** and `5` at **Apothecary T5**): On-hit, bounce, echo, and void-control status/damage engines (`Lv. 1–3`). All 8 Runes are in the pool from Run 1; the 2 Rare Runes start at low `0.15` draft weight and scale up to `1.00` via **Alchemist** (`T1–T5`).
 - **Tactical Passives** (`2` base slots, expanding to `3` at **Market T2** and `4` at **Market T3**): Kinetic stat, Bank-Crit, parry, sustain, ram, and economy multipliers (`Lv. 1–3`).
 - **Two-Tier Evolution Forging & Codex (1 Slot Occupied per Evolution / Apex):**
-  - **Tier-1 Evolutions (6):** Require **both partner Runes at Lv. 3**. Forging an Evolution in `DraftOverlay` merges them into **1 occupied Rune slot** (net freeing `1` slot instead of `2`) while retaining both component Runes' Lv. 3 effects via `_fused_trait_levels`. `EVO PAIR!` draft weighting is probabilistic (`40%`).
+  - **Tier-1 Evolutions (6):** Require **both partner Runes at Lv. 3**. Forging an Evolution in `DraftOverlay` merges them into **1 occupied Rune slot** (net freeing `1` slot instead of `2`) while retaining both component Runes' Lv. 3 effects via `_fused_trait_levels`. `EVO PAIR!` draft weighting scales with **Alchemist** (`25%` at T0 → `40%` at T2 → `65%` at T5; Rare-only partners scale by `pair_chance × rare_weight`).
   - **Tier-2 Apex Hybrids (3):** Unlocked by **Apothecary T4**. Require **two active Tier-1 Evolutions** and merge them into **1 Apex slot** while retaining both Tier-1 effects via `_fused_evolutions`.
   - **Interactive Codex & Fallback:** `DraftOverlay` includes an interactive `CODEX` drawer showing live recipe progress (`0/3`, `READY!`, `EVOLVED`, `FORGED`, or `ALCH T4` lock). If all eligible Runes and Passives are maxed or banished, **Arcane Overflow** grants `+25 Relic Shards & Full Heal`.
 
@@ -222,8 +222,8 @@ Runs split upgrades into two independent tracks in `RunManager` and `DraftOverla
 | **Storm Conduit** | `storm_conduit` | `lightning` | Hits & wall bounces arc tight (`90 / 102 / 114 px`) chain lightning to `1 / 2 / 3` nearby foes (`0.24 + 0.08×lv` scaling). | *Rime Shard* → **Glacial Storm**<br>*Phantom Echo* → **Astral Lance** |
 | **Phantom Echo** | `phantom_echo` | `echo` | Fires 1 delayed echo strike at `38% / 50% / 65%` power (Vael: beam with `+1` bounce at Lv. 2+; Torin: flak aftershock); Lv. 3 copies active Rune statuses. | *Storm Conduit* → **Astral Lance** |
 | **Void Tether** | `void_tether` | `void` | Hits & bounces emit a tight `32px / 40px / 48px` Void micro-pull nudging enemies into bank lines. | *Crimson Fang* → **Abyssal Maul** |
-| **Vampiric Rune** *(Rare — Apothecary T3)* | `vampiric_rune` | `blood` | Bleed & Crit kills charge Blood Surge (`+1.0 / +1.4 / +1.8` charge per kill; `18` charge = `+1` HP heal). | *Executioner's Brand* → **Reaper's Oath** |
-| **Executioner's Brand** *(Rare — Apothecary T3)* | `executioner_brand` | `execute` | Hits stack Hunter's Mark (`+12%` DMG/stack); executes non-bosses below `15% / 20% / 24%` HP. | *Vampiric Rune* → **Reaper's Oath** |
+| **Vampiric Rune** *(Rare — weighted `0.15→1.00` by Alchemist)* | `vampiric_rune` | `blood` | Bleed & Crit kills charge Blood Surge (`+1.0 / +1.4 / +1.8` charge per kill; `18` charge = `+1` HP heal). | *Executioner's Brand* → **Reaper's Oath** |
+| **Executioner's Brand** *(Rare — weighted `0.15→1.00` by Alchemist)* | `executioner_brand` | `execute` | Hits stack Hunter's Mark (`+12%` DMG/stack); executes non-bosses below `15% / 20% / 24%` HP. | *Vampiric Rune* → **Reaper's Oath** |
 
 ### 5.3 The 8 Tactical Passives (Lv. 1–3)
 
@@ -277,7 +277,7 @@ Runs split upgrades into two independent tracks in `RunManager` and `DraftOverla
 ### 6.2 Town Sanctuary 20×20 Merge Grid & Thumb-Zone Drafting
 - **Dual-Track Draft Overlay (`DraftOverlay`, `PROCESS_MODE_ALWAYS`):**
   - Snappy `0.15s` pop-in presenting **3 dark-fantasy 9-slice cards** (`RUNE`, `RARE RUNE`, `PASSIVE`, `LV.3 EVO`, or `APEX HYBRID`) anchored in the middle thumb zone, plus an interactive **`CODEX`** toggle to inspect all 6 Evolutions and 3 Apex Hybrids.
-  - Each card displays its pixel-art icon (`assets/sprites/icons/`), Trait Name, level pips (`Lv.1 → Lv.3`), concise scaling effect, and a `40%`-weighted **`EVO PAIR!`** badge whenever a Rune pairs with an equipped Rune toward a Tier-1 Evolution.
+  - Each card displays its pixel-art icon (`assets/sprites/icons/`), Trait Name, level pips (`Lv.1 → Lv.3`), concise scaling effect, and an Alchemist-scaled (`25%→65%`) **`EVO PAIR!`** badge whenever a Rune pairs with an equipped Rune toward a Tier-1 Evolution.
   - Bottom utility strip shows separate **Runes** (`3–5` slots, showing occupied `EVO`/`APX` pills as well as Runes) and **Passives** (`2–4` slots) rows, active Evolution/Apex counters, and **Reroll** (`1` base, up to `3`) / **Banish** (`0` base, up to `2`) buttons scaled by **Market**.
 - **Town Sanctuary 20×20 Merge Progression (`MetaManager` v3 → `user://ricochet_zero_save.json` via `SanctuaryOverlay`):**
   - **20×20 Expanding Town Grid:** The central `10×10` (`100` tiles) starts unlocked; outer rings expand at Best Floor milestones (`F3`, `F6`, `F10`). Only the highest-tier structure of each trade contributes combat stats; duplicates grant capped Town Prosperity (`+15%` max Loot/XP). Salvage refunds `min(round(base_cost × 0.45 × 2^(tier-1)), base_cost × 5)`.
@@ -289,7 +289,7 @@ Runs split upgrades into two independent tracks in `RunManager` and `DraftOverla
 | Structure (`id`) | Tier Names (T1 → T5) | Base Cost (`+Step`) | Best-Tier Combat Scaling | Max-Tier Milestones |
 | :--- | :--- | :---: | :--- | :--- |
 | **Blacksmith** (`forge`) | Ashen Anvil → Runed Furnace → Crimson Foundry → Obsidian Crucible → Hellfire Citadel | `45` (`+14`) | `+8%` Weapon DMG, `+5%` Ram DMG, `+2%` Bank-Crit Chance (cap `+30%`), `+4%` Crit DMG per power | — |
-| **Apothecary** (`apothecary`) | Potion Cart → Herb Cottage → Brewshop → Elixir House → Potion Greenhouse | `55` (`+16`) | `+5%` Status Potency per power | **T3:** 4th Rune Slot + Rare Runes (`Vampiric Rune`, `Executioner's Brand`)<br>**T4:** Tier-2 Apex Hybrids<br>**T5:** 5th Rune Slot |
+| **Apothecary** (`apothecary`) | Potion Cart → Herb Cottage → Brewshop → Elixir House → Potion Greenhouse | `55` (`+16`) | `+5%` Status Potency per power, Rare Rune weight (`0.15 → 1.00`), Evo Pair chance (`25% → 65%`) | **T3:** 4th Rune Slot<br>**T4:** Tier-2 Apex Hybrids<br>**T5:** 5th Rune Slot |
 | **Bakery** (`bakery`) | Clay Bread Oven → Village Bakery → Windmill Bakehouse → Grand Patisserie → Royal Cake House | `45` (`+14`) | Starting Max HP `= floor(sqrt(power × 1.4))`, `+2.5 px` Magnet/pwr | **T2:** `+1` Boss Meal Heal<br>**T4:** `+2` Boss Meal Heal |
 | **Church** (`church`) | Garden Shrine → Village Chapel → Bell-Tower Parish → Golden Sanctuary → Grand Cathedral | `50` (`+15`) | — | **T2:** `+15%` Focus Recharge<br>**T3:** `+1` Max HP<br>**T4:** Divine Shield (1 fatal save/run) & `+28%` Focus Recharge<br>**T5:** `+1` Max HP |
 | **Tavern** (`tavern`) | Campfire Camp → Mug Taproom → Beer-Garden Inn → Festival Alehouse → Grand Mead Lodge | `50` (`+15`) | `+6%` Ram DMG per power | **T1–T3:** Hero Signature Mastery (*T2:* Vael rail execute `1.45×→1.70×`, Torin Forge Recoil reloads `+1` flak shell/launch; *T3:* Vael launches start at Charge `T1`)<br>**T4:** `+0.30s` Aim Focus |

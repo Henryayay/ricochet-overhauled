@@ -457,18 +457,28 @@ func _generate_offers() -> void:
 		if eligible:
 			passive_candidates.append(p)
 
-	rune_pair_candidates.shuffle()
-	rune_other_candidates.shuffle()
+	var rare_weight: float = MetaManager.get_rare_rune_weight()
+	var pair_chance: float = MetaManager.get_evolution_pair_chance()
+
 	passive_candidates.shuffle()
 
 	var rune_pool: Array[TraitData] = []
-	if not rune_pair_candidates.is_empty() and randf() < 0.40:
-		rune_pool.append(rune_pair_candidates.pop_front())
+	if not rune_pair_candidates.is_empty():
+		var has_standard_pair := false
+		for p_trait in rune_pair_candidates:
+			if not p_trait.is_rare:
+				has_standard_pair = true
+				break
+		var effective_pair_chance: float = pair_chance if has_standard_pair else (pair_chance * rare_weight)
+		if randf() < effective_pair_chance:
+			var picked_pair := _pop_weighted_rune(rune_pair_candidates, rare_weight)
+			if picked_pair != null:
+				rune_pool.append(picked_pair)
+
 	var rune_rest: Array[TraitData] = []
 	rune_rest.append_array(rune_pair_candidates)
 	rune_rest.append_array(rune_other_candidates)
-	rune_rest.shuffle()
-	rune_pool.append_array(rune_rest)
+	rune_pool.append_array(_build_weighted_rune_order(rune_rest, rare_weight))
 
 	var picked_traits: Array[TraitData] = []
 	var slots_left: int = 3 - _current_offers.size()
@@ -827,6 +837,42 @@ func _on_banish_pressed() -> void:
 	_banish_mode = not _banish_mode
 	_rebuild_cards(false)
 	_rebuild_bottom_strip()
+
+
+func _get_rune_draft_weight(trait_data: TraitData, rare_weight: float) -> float:
+	if trait_data == null:
+		return 0.0
+	return rare_weight if trait_data.is_rare else 1.0
+
+
+func _pop_weighted_rune(candidates: Array[TraitData], rare_weight: float) -> TraitData:
+	if candidates.is_empty():
+		return null
+	var total_weight := 0.0
+	for c in candidates:
+		total_weight += _get_rune_draft_weight(c, rare_weight)
+	if total_weight <= 0.0:
+		return candidates.pop_front()
+	var roll := randf() * total_weight
+	var acc := 0.0
+	for i in range(candidates.size()):
+		acc += _get_rune_draft_weight(candidates[i], rare_weight)
+		if roll <= acc or i == candidates.size() - 1:
+			var picked := candidates[i]
+			candidates.remove_at(i)
+			return picked
+	return candidates.pop_back()
+
+
+func _build_weighted_rune_order(candidates: Array[TraitData], rare_weight: float) -> Array[TraitData]:
+	var remaining: Array[TraitData] = []
+	remaining.append_array(candidates)
+	var ordered: Array[TraitData] = []
+	while not remaining.is_empty():
+		var picked := _pop_weighted_rune(remaining, rare_weight)
+		if picked != null:
+			ordered.append(picked)
+	return ordered
 
 
 func _find_equipped_evolution_partner(rune_id: String) -> FusionRecipe:

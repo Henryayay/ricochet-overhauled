@@ -17,6 +17,8 @@ const MAX_UPGRADE_LEVEL := 10 # Kept for legacy UI compatibility
 
 # Flattened curve: meaningful mastery without late-game god-mode stats
 const TIER_POWER: Array[float] = [0.0, 1.0, 2.0, 3.5, 5.5, 8.0]
+const RARE_RUNE_WEIGHTS: Array[float] = [0.15, 0.25, 0.38, 0.55, 0.75, 1.00]
+const EVO_PAIR_CHANCES: Array[float] = [0.25, 0.32, 0.40, 0.48, 0.56, 0.65]
 
 # Indexed by current tier before merge:
 # T1+T1->T2: 45 SHD, 0 BP | T2+T2->T3: 130 SHD + 2 BP | T3+T3->T4: 280 SHD + 5 BP | T4+T4->T5: 550 SHD + 10 BP
@@ -190,13 +192,13 @@ func get_building_defs() -> Array[Dictionary]:
 				"Elixir House",
 				"Potion Greenhouse",
 			],
-			"short_role": "Rune Slots & Potency",
+			"short_role": "Rare Odds, Synergy & Slots",
 			"color": Color(0.72, 0.50, 1.00),
 			"base_cost": 55,
 			"cost_step": 16,
-			"summary": "Boosts Rune effects and unlocks extra slots & Apex fusions.",
-			"highlight": "T3: 4th Slot • T4: Apex",
-			"milestone_desc": "T3: 4th Rune Slot + Rare Runes • T4: Apex Hybrids • T5: 5th Rune Slot. Best tier: +5% Status Potency/pwr.",
+			"summary": "Boosts Rare Rune odds, Evolution Pair synergy, Status Potency, and unlocks extra Rune slots & Apex fusions.",
+			"highlight": "Rare Odds ↑ • Pair 32–65% • T3 Slot • T4 Apex",
+			"milestone_desc": "Scales Rare Rune weight (0.15→1.00), Evo Pair chance (25%→65%) & +5% Status Potency/pwr. T3: 4th Rune Slot • T4: Apex Hybrids • T5: 5th Rune Slot.",
 		},
 		{
 			"id": "market",
@@ -641,7 +643,17 @@ func get_max_rune_slots() -> int:
 
 
 func are_rare_runes_unlocked() -> bool:
-	return get_building_max_tier("apothecary") >= 3
+	return true
+
+
+func get_rare_rune_weight() -> float:
+	var t: int = clampi(get_building_max_tier("apothecary"), 0, MAX_BUILDING_TIER)
+	return RARE_RUNE_WEIGHTS[t]
+
+
+func get_evolution_pair_chance() -> float:
+	var t: int = clampi(get_building_max_tier("apothecary"), 0, MAX_BUILDING_TIER)
+	return EVO_PAIR_CHANCES[t]
 
 
 func are_apex_hybrids_unlocked() -> bool:

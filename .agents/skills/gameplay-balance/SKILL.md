@@ -59,7 +59,7 @@ When adding new traits or fusions in `DataRegistry` / `TraitEngine` / `RunManage
    - Keep Lv.3 passive multipliers modest (`~1.32×–1.55×` max; reference: Glass Fang `1.18/1.32/1.48`, Deadeye/Iron Spurs `+18%/+36%/+55%`, Ricochet `+12%/+24%/+38%`, Toll Shard `+10%/+20%/+32%`).
 4. **Slot & Draft Economy:**
    - Tier-1 Evolutions and Tier-2 Apex Hybrids occupy `1` Rune slot each (`equipped_runes.size() + evolved_runes.size() + apex_hybrids.size()`).
-   - Draft `EVO PAIR!` front-loading stays at `40%` (never guaranteed `100%`).
+   - Draft `EVO PAIR!` front-loading scales with Alchemist (`25%` at T0 → `40%` at T2 → `65%` cap at T5; never guaranteed `100%`), while Rare Runes (`0.15 → 1.00` weight) remain draftable from Run 1 at low odds across all levels.
    - Keep XP pacing aligned with `45 + (lv - 1) * 32 + pow(max(lv - 2, 0), 1.35) * 14`.
    - Sync every new/changed stat in `src/resources/data_registry.gd` tooltips and `docs/GAME_DESIGN_DOCUMENT.md`.
 
@@ -97,7 +97,7 @@ When adding new Trades, Buildings, or Zone progression in `MetaManager` / `Sanct
    - T1 base costs `45–55 SHD` with `+14–16` step scaling off cumulative tier-units ($\sum 2^{\text{tier}-1}$) via `get_building_tier_units()` so merging twins never lowers T1 prices.
    - Enforce dual-cost merges: `T1→T2: 45 SHD`, `T2→T3: 130 SHD + 2 BP`, `T3→T4: 280 SHD + 5 BP`, `T4→T5: 550 SHD + 10 BP`.
 3. **Deep Milestone Gates:**
-   - Gate high-impact meta unlocks at **T3–T5** (e.g., Rare Runes & 4th Rune Slot at T3, Apex Hybrids & Divine Blood Shield at T4, 5th Rune Slot at T5) — never hand out endgame power at T1–T2.
+   - Gate high-impact meta unlocks at **T3–T5** (e.g., 4th Rune Slot at T3, Apex Hybrids & Divine Blood Shield at T4, 5th Rune Slot at T5; Rare Runes remain draftable from T0 at low `0.15` weight scaled by Alchemist) — never hand out endgame power at T1–T2.
 
 ---
 
