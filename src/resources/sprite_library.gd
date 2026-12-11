@@ -6,7 +6,39 @@ extends RefCounted
 ## and crisp procedural fallback textures so callers never receive null.
 
 const SPRITE_ROOT := "res://assets/sprites/"
+const PORTRAIT_ROOT := "res://assets/sprites/portraits/"
 const ICON_ROOT := "res://assets/sprites/icons/"
+
+const HERO_PORTRAIT_SPECS: Dictionary = {
+	"kip": {
+		"path": PORTRAIT_ROOT + "kip_portrait.png",
+		"size": Vector2i(80, 80),
+		"ui_scale": 2.0,
+		"color": Color("#22DBFF"),
+		"accent": Color("#FFCB3B"),
+	},
+	"bramble": {
+		"path": PORTRAIT_ROOT + "bramble_portrait.png",
+		"size": Vector2i(80, 80),
+		"ui_scale": 2.0,
+		"color": Color("#DE2F3E"),
+		"accent": Color("#E6A93C"),
+	},
+	"vesper": {
+		"path": PORTRAIT_ROOT + "vesper_portrait.png",
+		"size": Vector2i(80, 80),
+		"ui_scale": 2.0,
+		"color": Color("#934FFF"),
+		"accent": Color("#F2E8FF"),
+	},
+	"volt": {
+		"path": PORTRAIT_ROOT + "volt_portrait.png",
+		"size": Vector2i(80, 80),
+		"ui_scale": 2.0,
+		"color": Color("#F5A623"),
+		"accent": Color("#1CE8D0"),
+	},
+}
 
 const HERO_SPECS: Dictionary = {
 	"kip": {
@@ -217,6 +249,7 @@ const TRAIT_ICON_IDS: Array = [
 
 static var _tex_cache: Dictionary = {}
 static var _hero_frames_cache: Dictionary = {}
+static var _hero_portrait_frames_cache: Dictionary = {}
 static var _enemy_frames_cache: Dictionary = {}
 static var _fallback_cache: Dictionary = {}
 
@@ -279,6 +312,50 @@ static func get_hero_base_scale(hero_id: String) -> float:
 	if not HERO_SPECS.has(key):
 		key = "kip"
 	return float(HERO_SPECS[key].get("base_scale", 0.5))
+
+
+## Returns cached 8-frame full-body 3/4-front chunky arcade SpriteFrames for the Character Selection Menu:
+## "idle" ([0..5] 8fps grounded loop) and "ready" ([6..7] 6fps one-shot combat-ready flourish).
+static func get_hero_portrait_frames(hero_id: String) -> SpriteFrames:
+	var key := hero_id.to_lower()
+	if not HERO_PORTRAIT_SPECS.has(key):
+		key = "kip"
+	if _hero_portrait_frames_cache.has(key):
+		return _hero_portrait_frames_cache[key] as SpriteFrames
+
+	var spec: Dictionary = HERO_PORTRAIT_SPECS[key]
+	var frame_size: Vector2i = spec["size"]
+	var sheet := _load_texture(spec["path"] as String)
+	if sheet == null:
+		return get_hero_frames(key)
+
+	var idle_tex := [
+		_slice_frame(sheet, 0, frame_size),
+		_slice_frame(sheet, 1, frame_size),
+		_slice_frame(sheet, 2, frame_size),
+		_slice_frame(sheet, 3, frame_size),
+		_slice_frame(sheet, 4, frame_size),
+		_slice_frame(sheet, 5, frame_size),
+	]
+	var ready_tex := [
+		_slice_frame(sheet, 6, frame_size),
+		_slice_frame(sheet, 7, frame_size),
+	]
+	var frames := SpriteFrames.new()
+	_configure_anim(frames, "default", idle_tex, 8.0, true)
+	_configure_anim(frames, "idle", idle_tex, 8.0, true)
+	_configure_anim(frames, "ready", ready_tex, 5.5, false)
+
+	_hero_portrait_frames_cache[key] = frames
+	return frames
+
+
+## Returns exact integer UI display scale for a hero's full-body select-screen portrait.
+static func get_hero_portrait_scale(hero_id: String) -> float:
+	var key := hero_id.to_lower()
+	if not HERO_PORTRAIT_SPECS.has(key):
+		key = "kip"
+	return float(HERO_PORTRAIT_SPECS[key].get("ui_scale", 2.0))
 
 
 ## Returns a single hero frame Texture2D (useful for UI portraits & hero cards).
@@ -401,6 +478,7 @@ static func get_trait_icon(id: String) -> Texture2D:
 static func clear_cache() -> void:
 	_tex_cache.clear()
 	_hero_frames_cache.clear()
+	_hero_portrait_frames_cache.clear()
 	_enemy_frames_cache.clear()
 	_fallback_cache.clear()
 
