@@ -215,6 +215,17 @@ const TILE_SPECS: Dictionary = {
 	},
 }
 
+const BACKDROP_SPECS: Dictionary = {
+	"title": {
+		"path": SPRITE_ROOT + "bg_title_screen.png",
+		"size": Vector2i(720, 1280),
+	},
+	"sector1_arena": {
+		"path": SPRITE_ROOT + "bg_sector1_arena.png",
+		"size": Vector2i(720, 1280),
+	},
+}
+
 const TRAIT_ICON_IDS: Array = [
 	# 8 Active Runes
 	"crimson_fang",
@@ -454,6 +465,15 @@ static func get_tile_texture(kind: String) -> Texture2D:
 	if tex != null:
 		return tex
 	return _make_fallback_texture(spec["size"] as Vector2i, spec["color"] as Color, spec["accent"] as Color)
+
+
+## Returns full-bleed HD 2x backdrop Texture2D ("title" or "sector1_arena").
+static func get_background_texture(kind: String) -> Texture2D:
+	var key := kind.to_lower()
+	if not BACKDROP_SPECS.has(key):
+		return null
+	var spec: Dictionary = BACKDROP_SPECS[key]
+	return _load_texture(spec["path"] as String)
 
 
 ## Returns 24x24 pixel-art icon Texture2D for any Active Rune, Passive, Evolution, or Apex Hybrid.

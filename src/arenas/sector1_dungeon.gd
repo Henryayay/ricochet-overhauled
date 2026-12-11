@@ -27,6 +27,7 @@ var _floor_tex: Texture2D = null
 var _wall_tex: Texture2D = null
 var _bumper_tex: Texture2D = null
 var _cursed_altar_tex: Texture2D = null
+var _arena_backdrop_tex: Texture2D = null
 var _rng := RandomNumberGenerator.new()
 
 
@@ -100,6 +101,7 @@ func _load_tile_textures() -> void:
 	_wall_tex = lib.call("get_tile_texture", "wall")
 	_bumper_tex = lib.call("get_tile_texture", "bumper")
 	_cursed_altar_tex = lib.call("get_tile_texture", "cursed_altar")
+	_arena_backdrop_tex = lib.call("get_background_texture", "sector1_arena")
 
 
 func _build_walls() -> void:
@@ -567,14 +569,19 @@ func _draw() -> void:
 		])
 		draw_polygon(
 			wall_pts,
-			PackedColorArray([Color(0.76, 0.72, 0.68, 1.0)]),
+			PackedColorArray([Color(0.45, 0.42, 0.46, 1.0)]),
 			wall_uv,
 			_wall_tex
 		)
 	else:
-		draw_rect(bg_rect, Color(0.07, 0.065, 0.075, 1.0))
+		draw_rect(bg_rect, Color(0.05, 0.045, 0.065, 1.0))
 
-	# 2. Chamfered octagonal weathered stone floor
+	# 2. Full-chamber Krita 2x Gothic Crypt Arena Painting (720x1280 -> exact 360x640 world alignment!)
+	if _arena_backdrop_tex != null:
+		draw_texture_rect(_arena_backdrop_tex, Rect2(0.0, 0.0, 360.0, 640.0), false, Color.WHITE)
+		return
+
+	# Fallback procedural floor if full-chamber backdrop is missing
 	if _arena_poly.size() >= 8:
 		if _floor_tex != null:
 			var uvs := PackedVector2Array()
