@@ -82,21 +82,42 @@ class _HeroSpotlightBackdrop extends Control:
 	func _draw() -> void:
 		var c := size * 0.5
 		var pulse := 0.5 + 0.5 * sin(_t * 2.4)
-		# Soft radial hero aura
+		# Soft multi-ring radial hero aura behind full-body portrait
 		for i in range(4):
-			var r := 30.0 + float(i) * 20.0 + pulse * 3.0
-			var a := 0.14 - float(i) * 0.03
+			var r := 38.0 + float(i) * 22.0 + pulse * 3.5
+			var a := 0.15 - float(i) * 0.032
 			draw_circle(c + Vector2(0, -6), r, Color(accent.r, accent.g, accent.b, maxf(a, 0.015)))
-		# Subtle perspective pedestal ellipse & shadow under hero's feet
-		var ring_pts := PackedVector2Array()
-		var ell := PackedVector2Array()
-		for k in range(32):
-			var ang := float(k) / 32.0 * TAU
-			ring_pts.append(c + Vector2(cos(ang) * 44.0, 34.0 + sin(ang) * 12.0))
-			ell.append(c + Vector2(cos(ang) * 34.0, 34.0 + sin(ang) * 9.0))
-		ring_pts.append(ring_pts[0])
-		draw_colored_polygon(ell, Color(0.02, 0.015, 0.04, 0.62))
-		draw_polyline(ring_pts, Color(accent.r, accent.g, accent.b, 0.34 + pulse * 0.10), 1.3, true)
+
+		# Glowing perspective rune pedestal grounded right beneath the hero's boots
+		var ped_c := c + Vector2(0, 56.0)
+		var outer_pts := PackedVector2Array()
+		var inner_pts := PackedVector2Array()
+		var shadow_pts := PackedVector2Array()
+		for k in range(36):
+			var ang := float(k) / 36.0 * TAU
+			outer_pts.append(ped_c + Vector2(cos(ang) * 66.0, sin(ang) * 16.5))
+			inner_pts.append(ped_c + Vector2(cos(ang) * 53.0, sin(ang) * 13.0))
+			shadow_pts.append(ped_c + Vector2(cos(ang) * 48.0, sin(ang) * 11.5))
+		outer_pts.append(outer_pts[0])
+		inner_pts.append(inner_pts[0])
+		draw_colored_polygon(shadow_pts, Color(0.02, 0.015, 0.04, 0.72))
+		draw_polyline(outer_pts, Color(accent.r, accent.g, accent.b, 0.42 + pulse * 0.14), 1.6, true)
+		draw_polyline(inner_pts, Color(accent.r, accent.g, accent.b, 0.22 + pulse * 0.08), 1.1, true)
+
+		# 8 subtle rotating arcane rune notches around the pedestal ring
+		for r_idx in range(8):
+			var r_ang := float(r_idx) * (TAU / 8.0) + _t * 0.28
+			var p0 := ped_c + Vector2(cos(r_ang) * 55.0, sin(r_ang) * 13.5)
+			var p1 := ped_c + Vector2(cos(r_ang) * 64.0, sin(r_ang) * 15.8)
+			draw_line(p0, p1, Color(accent.r, accent.g, accent.b, 0.36 + pulse * 0.16), 1.2, true)
+
+		# Crisp floating 2x2 pixel motes drifting gently upward around the hero
+		for m in range(6):
+			var phase := fposmod(_t * 0.32 + float(m) * 0.17, 1.0)
+			var mx := c.x + sin(float(m) * 2.3 + _t * 0.8) * (44.0 + float(m % 3) * 14.0)
+			var my := (ped_c.y - 6.0) - phase * 118.0
+			var ma := sin(phase * PI) * 0.55
+			draw_rect(Rect2(Vector2(roundf(mx), roundf(my)), Vector2(2.0, 2.0)), Color(accent.r, accent.g, accent.b, ma))
 
 
 func _ready() -> void:
@@ -404,8 +425,14 @@ func _build_heroes_tab() -> Control:
 
 	# Uncluttered Hero Spotlight Stage (no enclosing box!)
 	var stage_holder := Control.new()
-	stage_holder.custom_minimum_size = Vector2(0, 176)
+	stage_holder.custom_minimum_size = Vector2(0, 182)
 	stage_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stage_holder.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	stage_holder.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			AudioManager.play_ui_click()
+			_play_hero_ready_flourish()
+	)
 	vbox.add_child(stage_holder)
 
 	_spotlight_bg = _HeroSpotlightBackdrop.new()
@@ -418,9 +445,14 @@ func _build_heroes_tab() -> Control:
 	stage_holder.add_child(sprite_center)
 
 	_hero_sprite = AnimatedSprite2D.new()
-	_hero_sprite.position = Vector2(0, -4)
-	_hero_sprite.scale = Vector2(1.0, 1.0) # 64x64 native 2x pixel art displayed at 64x64 UI!
+	_hero_sprite.position = Vector2(0, -10)
+	_hero_sprite.scale = Vector2(2.0, 2.0) # 80x80 chunky arcade full-body portrait @ 2x integer pixel scale (160x160 UI)
 	_hero_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_hero_sprite.animation_finished.connect(func() -> void:
+		if _hero_sprite != null and _hero_sprite.animation == &"ready":
+			if _hero_sprite.sprite_frames != null and _hero_sprite.sprite_frames.has_animation("idle"):
+				_hero_sprite.play("idle")
+	)
 	sprite_center.add_child(_hero_sprite)
 
 	# Hero Identity Block (Name + 1-line subtitle + 1-line how-it-works + 3 chips)
@@ -653,16 +685,20 @@ func _refresh_hero_spotlight(animate_pop: bool = false) -> void:
 		_spotlight_bg.queue_redraw()
 
 	if _hero_sprite != null:
-		var frames := SpriteLibrary.get_hero_frames(_selected_hero_id)
+		var frames := SpriteLibrary.get_hero_portrait_frames(_selected_hero_id)
+		var base_sc := SpriteLibrary.get_hero_portrait_scale(_selected_hero_id)
 		if frames != null:
 			_hero_sprite.sprite_frames = frames
-			if frames.has_animation("idle_focus"):
+			if animate_pop and frames.has_animation("ready"):
+				_hero_sprite.play("ready")
+			elif frames.has_animation("idle"):
+				_hero_sprite.play("idle")
+			elif frames.has_animation("idle_focus"):
 				_hero_sprite.play("idle_focus")
+		_hero_sprite.scale = Vector2(base_sc, base_sc)
+		_hero_sprite.modulate = Color.WHITE
 		if animate_pop and _hero_sprite.is_inside_tree():
-			_hero_sprite.scale = Vector2(0.85, 0.85)
-			var tw := _hero_sprite.create_tween()
-			tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-			tw.tween_property(_hero_sprite, "scale", Vector2(1.0, 1.0), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			_play_hero_ready_flourish(false)
 
 	_hero_name_lbl.text = hero.display_name.to_upper()
 	UITheme.apply_display_label(_hero_name_lbl, 30, hero.accent_color.lightened(0.28))
@@ -677,6 +713,22 @@ func _refresh_hero_spotlight(animate_pop: bool = false) -> void:
 	var chips: Array = summary.get("chips", [])
 	for chip_txt in chips:
 		_hero_chips_hbox.add_child(UITheme.make_chip(str(chip_txt), hero.accent_color, false, 10))
+
+
+func _play_hero_ready_flourish(restart_anim: bool = true) -> void:
+	if _hero_sprite == null or not _hero_sprite.is_inside_tree():
+		return
+	var base_sc := SpriteLibrary.get_hero_portrait_scale(_selected_hero_id)
+	if restart_anim and _hero_sprite.sprite_frames != null and _hero_sprite.sprite_frames.has_animation("ready"):
+		_hero_sprite.frame = 0
+		_hero_sprite.play("ready")
+	_hero_sprite.scale = Vector2(base_sc * 0.90, base_sc * 1.07)
+	_hero_sprite.modulate = Color(1.22, 1.22, 1.22, 1.0)
+	var tw := _hero_sprite.create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.set_parallel(true)
+	tw.tween_property(_hero_sprite, "scale", Vector2(base_sc, base_sc), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_hero_sprite, "modulate", Color.WHITE, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func _rebuild_codex() -> void:
