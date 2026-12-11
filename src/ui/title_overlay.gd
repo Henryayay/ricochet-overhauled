@@ -28,10 +28,12 @@ class _EmberBackdrop extends Control:
 	var _t: float = 0.0
 	var _embers: Array[Dictionary] = []
 	var _rng := RandomNumberGenerator.new()
+	var _bg_tex: Texture2D = null
 
 	func _ready() -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		mouse_filter = Control.MOUSE_FILTER_STOP
+		_bg_tex = SpriteLibrary.get_background_texture("title")
 		_rng.seed = 40771
 		for _i in range(28):
 			_embers.append({
@@ -60,57 +62,29 @@ class _EmberBackdrop extends Control:
 	func _draw() -> void:
 		var w := size.x if size.x > 1.0 else 360.0
 		var h := size.y if size.y > 1.0 else 640.0
-		# Smooth layered obsidian atmosphere (zero horizontal seam lines)
 		draw_rect(Rect2(0, 0, w, h), UITheme.BG_DEEP)
-		for g_idx in range(5):
-			var r_top := 110.0 + float(g_idx) * 58.0
-			draw_circle(Vector2(w * 0.5, 118.0), r_top, Color(0.11, 0.08, 0.19, 0.055 - float(g_idx) * 0.009))
-			var r_bot := 95.0 + float(g_idx) * 56.0
-			draw_circle(Vector2(w * 0.5, h + 30.0), r_bot, Color(0.32, 0.10, 0.05, 0.065 - float(g_idx) * 0.011))
 
-		# Subtle concentric glow halos behind title crest
-		var crest_c := Vector2(w * 0.5, h * 0.335)
 		var pulse := 0.5 + 0.5 * sin(_t * 1.9)
-		for i in range(4):
-			var r := 48.0 + float(i) * 34.0 + pulse * 4.0
-			var a := 0.075 - float(i) * 0.016
-			draw_circle(crest_c, r, Color(0.92, 0.58, 0.20, maxf(a, 0.01)))
-
-		# Crisp arcane diamond crest behind logo
-		var d_outer := 74.0
-		var d_inner := 56.0
-		var pts_outer := PackedVector2Array([
-			crest_c + Vector2(0, -d_outer),
-			crest_c + Vector2(d_outer * 0.78, 0),
-			crest_c + Vector2(0, d_outer),
-			crest_c + Vector2(-d_outer * 0.78, 0),
-			crest_c + Vector2(0, -d_outer),
-		])
-		var pts_inner := PackedVector2Array([
-			crest_c + Vector2(0, -d_inner),
-			crest_c + Vector2(d_inner * 0.78, 0),
-			crest_c + Vector2(0, d_inner),
-			crest_c + Vector2(-d_inner * 0.78, 0),
-			crest_c + Vector2(0, -d_inner),
-		])
-		draw_polyline(pts_outer, Color(0.91, 0.74, 0.33, 0.16 + pulse * 0.06), 1.2, true)
-		draw_polyline(pts_inner, Color(0.91, 0.36, 0.17, 0.14 + pulse * 0.05), 1.0, true)
-
-		# Subtle ricochet trajectory hairline accent
-		draw_line(
-			Vector2(28.0, crest_c.y + 76.0),
-			crest_c + Vector2(-24.0, -34.0),
-			Color(0.33, 0.84, 0.95, 0.08),
-			1.0,
-			true
-		)
-		draw_line(
-			crest_c + Vector2(-24.0, -34.0),
-			Vector2(w - 28.0, crest_c.y - 62.0),
-			Color(0.91, 0.74, 0.33, 0.10),
-			1.0,
-			true
-		)
+		if _bg_tex != null:
+			# Cover-fit 720x1280 Krita Gothic Cathedral painting cleanly on any portrait aspect ratio
+			var tex_sz := _bg_tex.get_size()
+			var sc := maxf(w / maxf(1.0, tex_sz.x), h / maxf(1.0, tex_sz.y))
+			var draw_sz := tex_sz * sc
+			var draw_pos := Vector2((w - draw_sz.x) * 0.5, (h - draw_sz.y) * 0.5)
+			draw_texture_rect(_bg_tex, Rect2(draw_pos, draw_sz), false, Color.WHITE)
+			# Subtle living brazier & rose-window breathing pulse layered over the painting
+			var crest_c := Vector2(w * 0.5, h * 0.32)
+			draw_circle(crest_c, 92.0 + pulse * 8.0, Color(0.96, 0.64, 0.24, 0.035 + pulse * 0.025))
+			for bx_norm in [0.18, 0.82]:
+				var bp := Vector2(w * bx_norm, h * 0.44)
+				draw_circle(bp, 42.0 + pulse * 6.0, Color(1.0, 0.48, 0.14, 0.06 + pulse * 0.04))
+		else:
+			# Fallback procedural atmosphere if backdrop missing
+			var crest_c := Vector2(w * 0.5, h * 0.335)
+			for i in range(4):
+				var r := 48.0 + float(i) * 34.0 + pulse * 4.0
+				var a := 0.075 - float(i) * 0.016
+				draw_circle(crest_c, r, Color(0.92, 0.58, 0.20, maxf(a, 0.01)))
 
 		# Rising ambient embers
 		for e in _embers:
