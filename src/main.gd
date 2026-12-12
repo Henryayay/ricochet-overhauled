@@ -9,10 +9,14 @@ const PLAYER_START_POS := Vector2(180.0, 490.0)
 const FOCUS_FADE_SPEED := 12.5 # ~80ms smooth fade-in / fade-out
 const HUB_OVERLAY_SCRIPT := preload("res://src/ui/hub_overlay.gd")
 const SETTINGS_OVERLAY_SCRIPT := preload("res://src/ui/settings_overlay.gd")
+const SECTOR_2_ARENA_SCRIPT := preload("res://src/arenas/sector2_sunken_temple.gd")
 const UITheme := preload("res://src/ui/dark_fantasy_theme.gd")
 
 @onready var camera: Camera2D = $Camera2D
 @onready var arena: Node2D = $Sector1Dungeon
+var _sector1_arena: Node2D = null
+var _sector2_arena: Node2D = null
+var _active_sector_id: String = "sector_1"
 @onready var entities: Node2D = $Entities
 @onready var player: Node2D = $Player
 @onready var wave_spawner: Node = $WaveSpawner
@@ -40,6 +44,7 @@ var _cam_frame_tween: Tween = null
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_last_ticks_usec = Time.get_ticks_usec()
+	_sector1_arena = arena
 
 	# Keep all gameplay nodes PAUSABLE so get_tree().paused truly freezes combat
 	for gameplay_node in [arena, entities, player, wave_spawner, trait_engine]:
@@ -265,6 +270,8 @@ func _start_new_run(hero_id: String) -> void:
 	run_summary_overlay.visible = false
 	draft_overlay.clear_queue()
 
+	var target_sector := MetaManager.get_selected_sector_id() if MetaManager != null and MetaManager.has_method("get_selected_sector_id") else "sector_1"
+	_ensure_arena_for_sector(target_sector)
 	_clear_arena_entities()
 	RunManager.start_run(hero_id)
 
@@ -391,6 +398,48 @@ func _on_debug_command(cmd: String, arg: Variant) -> void:
 		"max_charge":
 			if is_instance_valid(player) and player.has_method("add_charge_tier"):
 				player.add_charge_tier(RunManager.get_max_charge_tier())
+		"toggle_zone_2":
+			var z2_on := MetaManager.toggle_debug_zone_2() if MetaManager != null and MetaManager.has_method("toggle_debug_zone_2") else false
+			var target_sector := "sector_2" if z2_on else "sector_1"
+			_ensure_arena_for_sector(target_sector)
+			if _hub_overlay != null and _hub_overlay.visible:
+				_hub_overlay.open_hub(1)
+			elif RunManager.is_run_active and wave_spawner != null and wave_spawner.has_method("start_wave"):
+				_clear_arena_entities()
+				wave_spawner.start_wave(maxi(RunManager.current_wave, 1))
+
+
+func _ensure_arena_for_sector(sector_id: String) -> void:
+	if _active_sector_id == sector_id and is_instance_valid(arena):
+		return
+	var desired: Node2D = null
+	if sector_id == "sector_2":
+		if _sector2_arena == null or not is_instance_valid(_sector2_arena):
+			_sector2_arena = SECTOR_2_ARENA_SCRIPT.new()
+			_sector2_arena.name = "Sector2SunkenTemple"
+			_sector2_arena.process_mode = Node.PROCESS_MODE_PAUSABLE
+		desired = _sector2_arena
+	else:
+		desired = _sector1_arena
+
+	if desired == null or desired == arena:
+		_active_sector_id = sector_id
+		return
+
+	var parent_idx := arena.get_index() if is_instance_valid(arena) else 1
+	if is_instance_valid(arena) and arena.get_parent() == self:
+		arena.clear_temp_bumpers()
+		arena.clear_floor_props()
+		remove_child(arena)
+	if desired.get_parent() != self:
+		add_child(desired)
+		move_child(desired, mini(parent_idx, get_child_count() - 1))
+	arena = desired
+	_active_sector_id = sector_id
+	if wave_spawner != null and wave_spawner.has_method("setup"):
+		wave_spawner.setup(arena, entities, player)
+	if trait_engine != null:
+		trait_engine.setup(player, entities, arena)
 
 
 func _clear_arena_entities() -> void:

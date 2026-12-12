@@ -28,6 +28,7 @@ var _town_world: Node2D
 
 # Minimal Floating Corner Pills
 var _portal_btn: Button
+var _zone_btn: Button
 var _bonuses_btn: Button
 var _bonuses_popover: PanelContainer
 var _bonuses_vbox: VBoxContainer
@@ -44,6 +45,8 @@ var _toast_tween: Tween = null
 var _drawer_mode: String = "none" # "none" | "build" | "inspect"
 var _build_drawer: PanelContainer
 var _build_plot_lbl: Label
+var _trade_row: HBoxContainer
+var _built_drawer_zone: String = ""
 var _trade_buttons: Dictionary = {} # btype -> Button
 var _preview_name_lbl: Label
 var _preview_tier_chip_host: Control
@@ -191,6 +194,13 @@ func _build_ui() -> void:
 	UITheme.apply_button_style(_portal_btn, "iron", UITheme.TEXT_PRIMARY, 10, 5)
 	_portal_btn.pressed.connect(_on_portal_pressed)
 	tl_row.add_child(_portal_btn)
+
+	_zone_btn = Button.new()
+	_zone_btn.text = "Ironhaven"
+	_zone_btn.custom_minimum_size = Vector2(76, 26)
+	UITheme.apply_button_style(_zone_btn, "iron", UITheme.GOLD_BRIGHT, 10, 5)
+	_zone_btn.pressed.connect(_on_zone_switch_pressed)
+	tl_row.add_child(_zone_btn)
 
 	_bonuses_btn = Button.new()
 	_bonuses_btn.text = "Bonuses"
@@ -350,91 +360,11 @@ func _build_build_drawer(parent: Control) -> void:
 	)
 	hdr.add_child(close_btn)
 
-	# Row 1: 6 Horizontal Trade Selector Tiles (large crisp sprites over stone pedestal glow!)
-	var trade_row := HBoxContainer.new()
-	trade_row.add_theme_constant_override("separation", 4)
-	vbox.add_child(trade_row)
-
-	for def in MetaManager.get_building_defs():
-		var btype := str(def.get("id", "forge"))
-		var short_name := str(def.get("short_name", btype.to_upper()))
-		var bcol: Color = def.get("color", UITheme.GOLD)
-
-		var tb := Button.new()
-		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.custom_minimum_size = Vector2(52, 74)
-		tb.text = ""
-		tb.focus_mode = Control.FOCUS_NONE
-		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		_trade_buttons[btype] = tb
-
-		var tv := VBoxContainer.new()
-		tv.set_anchors_preset(Control.PRESET_FULL_RECT)
-		tv.alignment = BoxContainer.ALIGNMENT_CENTER
-		tv.add_theme_constant_override("separation", 1)
-		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tb.add_child(tv)
-
-		# Sprite stage with warm radial stone backlight so dark sprites (SMITH) pop clearly
-		var stage := Control.new()
-		stage.custom_minimum_size = Vector2(44, 42)
-		stage.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tv.add_child(stage)
-
-		var glow := TextureRect.new()
-		glow.texture = UITheme.get_pedestal_glow_tex(bcol)
-		glow.set_anchors_preset(Control.PRESET_FULL_RECT)
-		glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		glow.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		glow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-		glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		stage.add_child(glow)
-
-		var tex := TOWN_WORLD_SCRIPT.load_building_tex("%s_t1.png" % btype)
-		if tex != null:
-			var tr := TextureRect.new()
-			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			tr.set_anchors_preset(Control.PRESET_FULL_RECT)
-			tr.offset_left = 2
-			tr.offset_right = -2
-			tr.offset_top = 1
-			tr.offset_bottom = -1
-			tr.texture = tex
-			stage.add_child(tr)
-
-		var n_lbl := Label.new()
-		n_lbl.name = "NameLbl"
-		n_lbl.text = short_name
-		n_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		UITheme.apply_ui_label(n_lbl, 8, UITheme.TEXT_PRIMARY, true)
-		tv.add_child(n_lbl)
-
-		var cost_row := HBoxContainer.new()
-		cost_row.alignment = BoxContainer.ALIGNMENT_CENTER
-		cost_row.add_theme_constant_override("separation", 2)
-		cost_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tv.add_child(cost_row)
-
-		cost_row.add_child(UITheme.make_currency_icon("shard", 9))
-
-		var c_lbl := Label.new()
-		c_lbl.name = "CostLbl"
-		c_lbl.text = "45"
-		c_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		UITheme.apply_ui_label(c_lbl, 8, UITheme.GOLD_BRIGHT, true)
-		cost_row.add_child(c_lbl)
-
-		tb.pressed.connect(func() -> void:
-			AudioManager.play_ui_click()
-			select_preview_building(btype)
-		)
-		UITheme.attach_spring_button(tb, 1.04, 0.95)
-		trade_row.add_child(tb)
+	# Row 1: 6 Horizontal Trade Selector Tiles (rebuilt dynamically per active zone!)
+	_trade_row = HBoxContainer.new()
+	_trade_row.add_theme_constant_override("separation", 4)
+	vbox.add_child(_trade_row)
+	_rebuild_build_trade_row()
 
 	# Row 2: Live Pre-Purchase Preview Card (generous bottom padding so CTA never clips)
 	var prev_card := PanelContainer.new()
@@ -502,6 +432,104 @@ func _build_build_drawer(parent: Control) -> void:
 	_preview_btn_cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UITheme.apply_ui_label(_preview_btn_cost_lbl, 12, Color(1.0, 0.96, 0.82), true)
 	btn_inner.add_child(_preview_btn_cost_lbl)
+
+
+func _rebuild_build_trade_row() -> void:
+	if _trade_row == null:
+		return
+	var z := MetaManager.active_zone_id
+	if _built_drawer_zone == z and not _trade_buttons.is_empty():
+		return
+	_built_drawer_zone = z
+	_trade_buttons.clear()
+	for c in _trade_row.get_children():
+		c.queue_free()
+
+	var defs := MetaManager.get_building_defs(z)
+	if not defs.is_empty():
+		var valid := MetaManager.get_valid_building_ids(z)
+		if not valid.has(_preview_btype):
+			_preview_btype = str(defs[0].get("id", "forge"))
+
+	for def in defs:
+		var btype := str(def.get("id", "forge"))
+		var short_name := str(def.get("short_name", btype.to_upper()))
+		var bcol: Color = def.get("color", UITheme.GOLD)
+
+		var tb := Button.new()
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(52, 74)
+		tb.text = ""
+		tb.focus_mode = Control.FOCUS_NONE
+		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_trade_buttons[btype] = tb
+
+		var tv := VBoxContainer.new()
+		tv.set_anchors_preset(Control.PRESET_FULL_RECT)
+		tv.alignment = BoxContainer.ALIGNMENT_CENTER
+		tv.add_theme_constant_override("separation", 1)
+		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tb.add_child(tv)
+
+		var stage := Control.new()
+		stage.custom_minimum_size = Vector2(44, 42)
+		stage.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(stage)
+
+		var glow := TextureRect.new()
+		glow.texture = UITheme.get_pedestal_glow_tex(bcol)
+		glow.set_anchors_preset(Control.PRESET_FULL_RECT)
+		glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		glow.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		glow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stage.add_child(glow)
+
+		var tex := TOWN_WORLD_SCRIPT.load_building_tex("%s_t1.png" % btype)
+		if tex != null:
+			var tr := TextureRect.new()
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+			tr.offset_left = 2
+			tr.offset_right = -2
+			tr.offset_top = 1
+			tr.offset_bottom = -1
+			tr.texture = tex
+			stage.add_child(tr)
+
+		var n_lbl := Label.new()
+		n_lbl.name = "NameLbl"
+		n_lbl.text = short_name
+		n_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UITheme.apply_ui_label(n_lbl, 8, UITheme.TEXT_PRIMARY, true)
+		tv.add_child(n_lbl)
+
+		var cost_row := HBoxContainer.new()
+		cost_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		cost_row.add_theme_constant_override("separation", 2)
+		cost_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(cost_row)
+
+		cost_row.add_child(UITheme.make_currency_icon("shard", 9))
+
+		var c_lbl := Label.new()
+		c_lbl.name = "CostLbl"
+		c_lbl.text = "45"
+		c_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UITheme.apply_ui_label(c_lbl, 8, UITheme.GOLD_BRIGHT, true)
+		cost_row.add_child(c_lbl)
+
+		tb.pressed.connect(func() -> void:
+			AudioManager.play_ui_click()
+			select_preview_building(btype)
+		)
+		UITheme.attach_spring_button(tb, 1.04, 0.95)
+		_trade_row.add_child(tb)
 
 
 func _build_inspect_drawer(parent: Control) -> void:
@@ -658,7 +686,7 @@ func refresh_all() -> void:
 
 func _refresh_pills() -> void:
 	var done_cnt := MetaManager.get_completed_t5_count()
-	var total_trades := MetaManager.VALID_BUILDING_IDS.size()
+	var total_trades := MetaManager.get_valid_building_ids(MetaManager.active_zone_id).size()
 	if _portal_btn != null:
 		if MetaManager.is_zone_complete():
 			_portal_btn.text = "Portal Ready!"
@@ -666,6 +694,17 @@ func _refresh_pills() -> void:
 		else:
 			_portal_btn.text = "Gate %d/%d" % [done_cnt, total_trades]
 			UITheme.apply_button_style(_portal_btn, "iron", UITheme.TEXT_PRIMARY, 10, 5)
+	if _zone_btn != null:
+		var z2 := MetaManager.is_zone_2_unlocked()
+		if MetaManager.active_zone_id == "zone_2":
+			_zone_btn.text = "Yunshui"
+			UITheme.apply_button_style(_zone_btn, "gold", Color(0.55, 0.98, 0.94), 10, 5)
+		elif z2:
+			_zone_btn.text = "Ironhaven"
+			UITheme.apply_button_style(_zone_btn, "iron", UITheme.GOLD_BRIGHT, 10, 5)
+		else:
+			_zone_btn.text = "Zone 2 Lock"
+			UITheme.apply_button_style(_zone_btn, "iron", UITheme.TEXT_MUTED, 10, 5)
 	if _bonuses_btn != null:
 		var pop_open := _bonuses_popover != null and _bonuses_popover.visible
 		UITheme.apply_button_style(_bonuses_btn, "gold" if pop_open else "iron", Color(1.0, 0.98, 0.90) if pop_open else UITheme.TEXT_PRIMARY, 10, 5)
@@ -678,22 +717,24 @@ func _refresh_bonuses_popover() -> void:
 		c.queue_free()
 
 	var hdr := Label.new()
-	hdr.text = "TOWN BONUSES"
+	hdr.text = "GLOBAL TOWN BONUSES"
 	UITheme.apply_ui_label(hdr, 10, UITheme.GOLD_BRIGHT, true)
 	_bonuses_vbox.add_child(hdr)
 
 	var dmg_pct := int(round(MetaManager.get_damage_bonus() * 100.0))
+	var bank_pct := int(round(MetaManager.get_bank_base_bonus() * 100.0))
+	var posture_pct := int(round(MetaManager.get_posture_break_bonus() * 100.0))
 	var hp_bonus := MetaManager.get_max_hp_bonus()
-	var prosp_pct := int(round(MetaManager.get_town_prosperity_bonus() * 100.0))
+	var rare_pct := int(round(MetaManager.get_rare_rune_weight() * 100.0))
 	var rune_slots := MetaManager.get_max_rune_slots()
 	var pass_slots := MetaManager.get_max_passive_slots()
 
 	for pair in [
 		["Weapon DMG", "+%d%%" % dmg_pct, UITheme.EMBER_BRIGHT],
+		["Bank / Posture", "+%d%% / +%d%%" % [bank_pct, posture_pct], UITheme.CYAN],
 		["Max HP", "+%d" % hp_bonus, UITheme.EMERALD],
-		["Prosperity", "+%d%%" % prosp_pct, UITheme.GOLD_BRIGHT],
-		["Rune Slots", "%d / 5" % rune_slots, UITheme.CYAN],
-		["Passive Slots", "%d / 4" % pass_slots, UITheme.VIOLET],
+		["Rare Odds", "%.2fx" % (float(rare_pct) * 0.01), UITheme.GOLD_BRIGHT],
+		["Slots (R / P)", "%d/5 • %d/4" % [rune_slots, pass_slots], UITheme.VIOLET],
 	]:
 		var r := HBoxContainer.new()
 		_bonuses_vbox.add_child(r)
@@ -706,6 +747,43 @@ func _refresh_bonuses_popover() -> void:
 		v.text = str(pair[1])
 		UITheme.apply_ui_label(v, 10, pair[2] as Color, true)
 		r.add_child(v)
+
+	# Canal Silk Market T2+: Rare Rune Pin selector
+	if MetaManager.is_rare_pin_unlocked():
+		var cur_pin := MetaManager.get_pinned_rare_rune_id()
+		var pin_name := DataRegistry.get_display_name(cur_pin) if cur_pin != "" else "None"
+		var pin_btn := Button.new()
+		pin_btn.text = "Rare Pin: %s" % pin_name
+		pin_btn.custom_minimum_size = Vector2(0, 24)
+		UITheme.apply_button_style(pin_btn, "iron", UITheme.GOLD_BRIGHT, 9, 4)
+		pin_btn.pressed.connect(func() -> void:
+			AudioManager.play_ui_click()
+			var rares: Array[String] = [""]
+			for td in DataRegistry.get_all_runes():
+				if td.is_rare:
+					rares.append(td.id)
+			var idx := rares.find(MetaManager.get_pinned_rare_rune_id())
+			var next_id := rares[(idx + 1) % rares.size()]
+			MetaManager.set_pinned_rare_rune(next_id)
+			_refresh_bonuses_popover()
+		)
+		_bonuses_vbox.add_child(pin_btn)
+
+	# Canal Silk Market T3+: Shard -> Blueprint Transmutation (120 SHD -> 1 BP)
+	if MetaManager.is_bp_transmute_unlocked():
+		var tr_btn := Button.new()
+		tr_btn.text = "Transmute 120 SHD -> 1 BP"
+		tr_btn.custom_minimum_size = Vector2(0, 24)
+		tr_btn.disabled = not MetaManager.can_transmute_blueprint()
+		UITheme.apply_button_style(tr_btn, "gold" if not tr_btn.disabled else "iron", UITheme.TEXT_PRIMARY, 9, 4)
+		tr_btn.pressed.connect(func() -> void:
+			if MetaManager.transmute_blueprint():
+				AudioManager.play_level_up()
+				_show_toast("Transmuted +1 Blueprint!", UITheme.GOLD_BRIGHT)
+				sanctuary_updated.emit()
+				_refresh_bonuses_popover()
+		)
+		_bonuses_vbox.add_child(tr_btn)
 
 
 func _refresh_world() -> void:
@@ -723,6 +801,7 @@ func _refresh_zoom_label() -> void:
 
 
 func _refresh_build_drawer() -> void:
+	_rebuild_build_trade_row()
 	var target_cell := _resolve_build_target_tile()
 	var has_plot := MetaManager.is_valid_tile(target_cell)
 	var free_cnt := MetaManager.get_empty_unlocked_tile_count()
@@ -1011,18 +1090,40 @@ func _on_salvage_pressed(cell: Vector2i) -> void:
 		refresh_all()
 
 
+func _on_zone_switch_pressed() -> void:
+	if not MetaManager.is_zone_2_unlocked():
+		AudioManager.play_ui_click()
+		var t3 := MetaManager.get_zone_t3_count("zone_1")
+		_show_toast("Beat F10 (Best F%d) + 3x T3 Trades (%d/3) for Zone 2!" % [MetaManager.best_wave, t3], UITheme.GOLD_BRIGHT)
+		return
+	var next_zone := "zone_2" if MetaManager.active_zone_id == "zone_1" else "zone_1"
+	MetaManager.switch_zone(next_zone)
+	AudioManager.play_level_up()
+	_selected_cell = _find_default_selection()
+	_rebuild_build_trade_row()
+	if _town_world != null:
+		_town_world.reset_camera()
+		_town_world.rebuild_town()
+	_show_toast("Entered %s" % MetaManager.get_zone_display_name(next_zone), UITheme.CYAN)
+	sanctuary_updated.emit()
+	refresh_all()
+
+
 func _on_portal_pressed() -> void:
 	if MetaManager.is_zone_complete():
 		AudioManager.play_level_up()
 		if _town_world != null:
 			_town_world.focus_waygate()
 			_refresh_zoom_label()
-		_show_toast("All 6 T5 Landmarks complete! Zone 2 unlocks next.", UITheme.CYAN)
+		if MetaManager.active_zone_id == "zone_1" and MetaManager.is_zone_2_unlocked():
+			_show_toast("All 6 T5 Landmarks complete! Switch to Yunshui Cloister.", UITheme.CYAN)
+		else:
+			_show_toast("All 6 T5 Landmarks complete!", UITheme.CYAN)
 	else:
 		AudioManager.play_ui_click()
 		var done := MetaManager.get_completed_t5_count()
-		var total := MetaManager.VALID_BUILDING_IDS.size()
-		_show_toast("Upgrade all 6 trades to T5 (%d/%d) to open Waygate." % [done, total], UITheme.GOLD_BRIGHT)
+		var total := MetaManager.get_valid_building_ids(MetaManager.active_zone_id).size()
+		_show_toast("Upgrade all %d trades to T5 (%d/%d) to open Waygate." % [total, done, total], UITheme.GOLD_BRIGHT)
 	_refresh_pills()
 
 

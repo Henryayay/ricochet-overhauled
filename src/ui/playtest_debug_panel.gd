@@ -7,6 +7,7 @@ extends CanvasLayer
 var _panel: PanelContainer
 var _god_btn: Button
 var _hero_btn: Button
+var _zone2_btn: Button
 var _status_lbl: Label
 
 
@@ -25,7 +26,7 @@ func _build_ui() -> void:
 
 	_panel = PanelContainer.new()
 	_panel.position = Vector2(140, 48)
-	_panel.size = Vector2(212, 342)
+	_panel.size = Vector2(212, 374)
 	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.06, 0.08, 0.15, 0.90)
@@ -121,6 +122,14 @@ func _build_ui() -> void:
 	chg_btn.pressed.connect(func() -> void: _send("max_charge", 0, "Charged to 3x MAX!"))
 	vbox.add_child(chg_btn)
 
+	# Zone 2 Sunken Temple Unlock & Switch Toggle
+	_zone2_btn = _make_btn("Zone 2: OFF", Color(0.14, 0.36, 0.34), Color(0.65, 0.98, 0.92))
+	_zone2_btn.pressed.connect(func() -> void:
+		_send("toggle_zone_2", 0, "Toggled Zone 2: Sunken Temple")
+		call_deferred("_refresh_god_button")
+	)
+	vbox.add_child(_zone2_btn)
+
 	_status_lbl = Label.new()
 	_status_lbl.text = "Ready for rapid playtesting."
 	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -171,6 +180,13 @@ func _refresh_god_button() -> void:
 	else:
 		_god_btn.text = "God: OFF"
 		_style_btn(_god_btn, Color(0.24, 0.26, 0.34), Color(0.90, 0.92, 0.98))
+	if _zone2_btn != null and MetaManager != null:
+		if MetaManager.debug_unlock_zone_2:
+			_zone2_btn.text = "Zone 2: ON (Temple)"
+			_style_btn(_zone2_btn, Color(0.14, 0.50, 0.46), Color(0.75, 1.0, 0.96))
+		else:
+			_zone2_btn.text = "Zone 2: OFF"
+			_style_btn(_zone2_btn, Color(0.18, 0.26, 0.30), Color(0.72, 0.90, 0.90))
 
 
 func _send(cmd: String, arg: Variant, msg: String) -> void:
