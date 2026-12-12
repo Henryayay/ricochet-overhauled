@@ -34,6 +34,8 @@ var _current_mode: String = "level_up"
 var _banish_mode: bool = false
 var _codex_open: bool = false
 var _current_offers: Array[Dictionary] = []
+var _drafts_since_rare: int = 0
+var _used_pinned_rare_this_run: bool = false
 
 
 func _ready() -> void:
@@ -60,6 +62,8 @@ func clear_queue() -> void:
 	_is_open = false
 	_banish_mode = false
 	_codex_open = false
+	_drafts_since_rare = 0
+	_used_pinned_rare_this_run = false
 	if _codex_panel != null:
 		_codex_panel.visible = false
 	if _cards_vbox != null:
@@ -458,6 +462,9 @@ func _generate_offers() -> void:
 			passive_candidates.append(p)
 
 	var rare_weight: float = MetaManager.get_rare_rune_weight()
+	var dl_lv := RunManager.get_passive_level("dredgers_luck") if RunManager != null and RunManager.has_method("get_passive_level") else 0
+	if dl_lv > 0:
+		rare_weight *= (1.0 + [0.0, 0.15, 0.30, 0.45][clampi(dl_lv, 0, 3)])
 	var pair_chance: float = MetaManager.get_evolution_pair_chance()
 
 	passive_candidates.shuffle()
@@ -479,6 +486,28 @@ func _generate_offers() -> void:
 	rune_rest.append_array(rune_pair_candidates)
 	rune_rest.append_array(rune_other_candidates)
 	rune_pool.append_array(_build_weighted_rune_order(rune_rest, rare_weight))
+
+	# Canal Silk Market T2+: Rare Rune Pin guarantees pinned Rare Rune once per run at Lv2+
+	if not _used_pinned_rare_this_run and RunManager.level >= 2 and MetaManager != null and MetaManager.has_method("get_pinned_rare_rune_id"):
+		var pin_id: String = str(MetaManager.call("get_pinned_rare_rune_id"))
+		if pin_id != "":
+			for idx in range(rune_pool.size()):
+				if rune_pool[idx].id == pin_id:
+					var pinned_td := rune_pool[idx]
+					rune_pool.remove_at(idx)
+					rune_pool.insert(0, pinned_td)
+					_used_pinned_rare_this_run = true
+					break
+
+	# Jade Apothecary T2+: Rare Pity guarantees a Rare Rune offer after N non-Rare drafts
+	var pity_thresh := MetaManager.get_rare_pity_threshold() if MetaManager != null and MetaManager.has_method("get_rare_pity_threshold") else 0
+	if pity_thresh > 0 and _drafts_since_rare >= pity_thresh:
+		for idx in range(rune_pool.size()):
+			if rune_pool[idx].is_rare:
+				var pity_td := rune_pool[idx]
+				rune_pool.remove_at(idx)
+				rune_pool.insert(0, pity_td)
+				break
 
 	var picked_traits: Array[TraitData] = []
 	var slots_left: int = 3 - _current_offers.size()
@@ -507,6 +536,15 @@ func _generate_offers() -> void:
 		if _current_offers.size() >= 3:
 			break
 		_current_offers.append({"kind": "trait", "trait": t})
+
+	var offered_rare := false
+	for offer in _current_offers:
+		if str(offer.get("kind", "")) == "trait":
+			var td: TraitData = offer.get("trait")
+			if td != null and td.is_rare:
+				offered_rare = true
+				break
+	_drafts_since_rare = 0 if offered_rare else (_drafts_since_rare + 1)
 
 	if _current_offers.is_empty():
 		_current_offers.append({"kind": "overflow"})

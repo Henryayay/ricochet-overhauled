@@ -6,8 +6,11 @@ const BREATHER_DURATION := 1.2
 const VICTORY_DELAY := 1.35
 const ELITE_AFFIXES: Array[String] = ["armored", "teleporter", "splitter", "enraging", "bullet_wall"]
 const LAYOUT_POOL: Array[String] = ["twin_pillars", "diamond_vault", "funnel_gates", "cross_bastion", "prism_triad"]
+const LAYOUT_POOL_Z2: Array[String] = ["dragon_gates", "lotus_ring", "sunken_colonnade", "bagua_quartet", "jade_cross"]
 const THEME_POOL: Array[String] = ["swarm_tide", "phalanx_march", "crossfire_gallery", "minefield_crypt", "elite_vanguard"]
+const THEME_POOL_Z2: Array[String] = ["crane_flock", "shishi_phalanx", "toad_crossfire", "koi_rapids", "temple_vanguard"]
 const EVENT_POOL: Array[String] = ["gilded_swarm", "blood_moon", "cursed_altar"]
+const EVENT_POOL_Z2: Array[String] = ["jade_flock", "tidal_monsoon", "sunken_shrine"]
 const SPECIAL_EVENT_CHANCE := 0.22
 const SPECIAL_EVENT_COOLDOWN := 2
 
@@ -90,6 +93,14 @@ func stop_spawning() -> void:
 	_awaiting_victory_end = false
 
 
+func _is_sector_2() -> bool:
+	if _arena != null and is_instance_valid(_arena):
+		return _arena is Sector2SunkenTemple or str(_arena.name) == "Sector2SunkenTemple"
+	if MetaManager != null and MetaManager.has_method("get_selected_sector_id"):
+		return MetaManager.get_selected_sector_id() == "sector_2"
+	return false
+
+
 func start_wave(wave_num: int) -> void:
 	current_wave = maxi(wave_num, 1)
 	is_endless = true
@@ -103,6 +114,7 @@ func start_wave(wave_num: int) -> void:
 	RunManager.is_endless = true
 	RunManager.active_floor_event = ""
 	RunManager.floor_loot_multiplier = 1.0
+	var z2 := _is_sector_2()
 
 	if _arena != null:
 		if _arena.has_method("clear_floor_props"):
@@ -113,9 +125,10 @@ func start_wave(wave_num: int) -> void:
 	# 1. Roll Arena Layout, Wave Theme & rare Special Floor Event via shuffled bags
 	var is_boss_floor := (current_wave % 5 == 0)
 	if current_wave <= 1 or is_boss_floor:
-		_current_layout_id = "classic_crypt"
+		_current_layout_id = "aqueduct_courtyard" if z2 else "classic_crypt"
 	else:
-		_current_layout_id = _draw_bag_pick(_layout_bag, LAYOUT_POOL, _last_layout_id)
+		var lpool := LAYOUT_POOL_Z2 if z2 else LAYOUT_POOL
+		_current_layout_id = _draw_bag_pick(_layout_bag, lpool, _last_layout_id)
 		_last_layout_id = _current_layout_id
 
 	var layout_name := _get_layout_display_name(_current_layout_id)
@@ -129,14 +142,16 @@ func start_wave(wave_num: int) -> void:
 	elif current_wave % 5 == 0:
 		_current_theme_id = "mini_boss"
 	else:
-		var eligible := _get_eligible_themes(current_wave)
-		_current_theme_id = _draw_bag_pick(_theme_bag, THEME_POOL, _last_theme_id, eligible)
+		var eligible := _get_eligible_themes(current_wave, z2)
+		var tpool := THEME_POOL_Z2 if z2 else THEME_POOL
+		_current_theme_id = _draw_bag_pick(_theme_bag, tpool, _last_theme_id, eligible)
 		_last_theme_id = _current_theme_id
 	var theme_name := _get_theme_display_name(_current_theme_id)
 
 	_current_event_id = ""
 	if current_wave >= 3 and not is_boss_floor and _floors_since_event >= SPECIAL_EVENT_COOLDOWN and randf() < SPECIAL_EVENT_CHANCE:
-		_current_event_id = _draw_bag_pick(_event_bag, EVENT_POOL, "")
+		var epool := EVENT_POOL_Z2 if z2 else EVENT_POOL
+		_current_event_id = _draw_bag_pick(_event_bag, epool, "")
 		_floors_since_event = 0
 	else:
 		_floors_since_event += 1
@@ -147,7 +162,7 @@ func start_wave(wave_num: int) -> void:
 	RunManager.wave_started.emit(current_wave, 0, true)
 	RunManager.floor_modifiers_changed.emit(current_wave, layout_name, theme_name, _current_event_id, event_title)
 
-	var plan := _build_wave_plan(current_wave)
+	var plan := _build_zone2_wave_plan(current_wave) if z2 else _build_wave_plan(current_wave)
 	if not plan.is_empty():
 		var first: Dictionary = plan.pop_front()
 		_spawn_subwave(first)
@@ -157,6 +172,8 @@ func start_wave(wave_num: int) -> void:
 
 	if _current_event_id == "gilded_swarm":
 		_spawn_gilded_bat_swarm(5)
+	elif _current_event_id == "jade_flock":
+		_spawn_gilded_crane_flock(5)
 
 
 func skip_to_wave(wave_num: int) -> void:
@@ -324,6 +341,99 @@ func _build_wave_plan(wave: int) -> Array[Dictionary]:
 	return _build_themed_wave_plan(wave, _current_theme_id)
 
 
+func _build_zone2_wave_plan(wave: int) -> Array[Dictionary]:
+	if wave <= 1:
+		return [
+			{"entries": [{"type": "jade_crane", "count": 4}, {"type": "stone_shishi", "count": 2}]},
+			{"delay": 6.2, "trigger_at_alive": 1, "entries": [{"type": "jade_crane", "count": 4}, {"type": "censer_toad", "count": 1}]},
+		]
+	if wave == 5:
+		return [
+			{"entries": [{"type": "basalt_snapper", "count": 1}, {"type": "jade_crane", "count": 3}, {"type": "censer_toad", "count": 1}]},
+		]
+	if wave == 10:
+		return [
+			{"entries": [{"type": "leviathan_sluice", "count": 1}]},
+		]
+	if wave > 10 and wave % 10 == 0:
+		return [
+			{"entries": [{"type": "leviathan_sluice", "count": 1}, {"type": "jade_crane", "count": 5}]},
+		]
+	if wave > 10 and wave % 5 == 0:
+		var depth_boss := wave - total_waves
+		return [
+			{"entries": [{"type": "basalt_snapper", "count": 1}, {"type": "temple_bell", "count": 1}, {"type": "censer_toad", "count": 1, "elite": true}]},
+			{"delay": 5.5, "trigger_at_alive": 3, "entries": [{"type": "jade_crane", "count": mini(7 + depth_boss, 14)}, {"type": "armored_koi", "count": 2}]},
+		]
+	return _build_zone2_themed_plan(wave, _current_theme_id)
+
+
+func _build_zone2_themed_plan(wave: int, theme_id: String) -> Array[Dictionary]:
+	var depth := maxi(0, wave - 2)
+	var crane_base := mini(4 + int(floorf(float(depth) * 0.9)), 14)
+	var shishi_base := mini(2 + int(floorf(float(depth) * 0.35)), 5)
+	var bell_base := mini(1 + int(floorf(float(depth) * 0.25)), 3)
+	var toad_base := 0 if wave < 3 else mini(1 + int(floorf(float(wave - 2) * 0.35)), 4)
+	var koi_base := 0 if wave < 3 else mini(1 + int(floorf(float(wave - 2) * 0.35)), 4)
+	var elites_base := 0 if wave < 4 else mini(1 + int(floorf(float(wave - 4) * 0.25)), 4)
+
+	var sub_a: Array = []
+	var sub_b: Array = []
+	match theme_id:
+		"crane_flock":
+			sub_a.append({"type": "jade_crane", "count": mini(crane_base + 4, 15)})
+			sub_a.append({"type": "stone_shishi", "count": maxi(1, shishi_base - 1)})
+			if wave >= 3:
+				sub_a.append({"type": "temple_bell", "count": 1})
+			sub_b.append({"type": "jade_crane", "count": mini(crane_base + 4, 15)})
+			if elites_base >= 1:
+				sub_b.append({"type": "stone_shishi", "count": 1, "elite": true})
+			if koi_base >= 1:
+				sub_b.append({"type": "armored_koi", "count": koi_base})
+		"shishi_phalanx":
+			sub_a.append({"type": "stone_shishi", "count": shishi_base + 1})
+			sub_a.append({"type": "temple_bell", "count": bell_base})
+			if elites_base >= 1:
+				sub_a.append({"type": "stone_shishi", "count": 1, "elite": true})
+			sub_b.append({"type": "jade_crane", "count": crane_base})
+			sub_b.append({"type": "stone_shishi", "count": shishi_base})
+			if toad_base >= 1:
+				sub_b.append({"type": "censer_toad", "count": toad_base})
+		"toad_crossfire":
+			sub_a.append({"type": "censer_toad", "count": maxi(2, toad_base + 1)})
+			sub_a.append({"type": "temple_bell", "count": maxi(1, bell_base)})
+			sub_a.append({"type": "stone_shishi", "count": maxi(1, shishi_base - 1)})
+			sub_b.append({"type": "jade_crane", "count": crane_base})
+			sub_b.append({"type": "censer_toad", "count": maxi(1, toad_base)})
+			if elites_base >= 1:
+				sub_b.append({"type": "censer_toad", "count": 1, "elite": true})
+		"koi_rapids":
+			sub_a.append({"type": "armored_koi", "count": maxi(2, koi_base + 1)})
+			sub_a.append({"type": "stone_shishi", "count": shishi_base})
+			if elites_base >= 1:
+				sub_a.append({"type": "armored_koi", "count": 1, "elite": true})
+			sub_b.append({"type": "jade_crane", "count": crane_base})
+			sub_b.append({"type": "armored_koi", "count": maxi(1, koi_base)})
+			if toad_base >= 1:
+				sub_b.append({"type": "censer_toad", "count": toad_base})
+		_: # "temple_vanguard"
+			sub_a.append({"type": "stone_shishi", "count": 1, "elite": true})
+			sub_a.append({"type": "censer_toad", "count": 1, "elite": wave >= 6})
+			sub_a.append({"type": "temple_bell", "count": maxi(1, bell_base)})
+			sub_a.append({"type": "jade_crane", "count": maxi(3, crane_base - 2)})
+			sub_b.append({"type": "stone_shishi", "count": shishi_base})
+			sub_b.append({"type": "armored_koi", "count": maxi(1, koi_base)})
+			if elites_base >= 2:
+				sub_b.append({"type": "censer_toad" if (wave % 2 == 1) else "armored_koi", "count": 1, "elite": true})
+
+	var sub_delay := maxf(3.4, 6.2 - float(depth) * 0.16)
+	var trigger_alive := 2 if wave <= 4 else (3 if wave <= 8 else 4)
+	return [
+		{"entries": sub_a},
+		{"delay": sub_delay, "trigger_at_alive": trigger_alive, "entries": sub_b},
+	]
+
+
 func _build_themed_wave_plan(wave: int, theme_id: String) -> Array[Dictionary]:
 	var depth := maxi(0, wave - 2)
 	var bat_base := mini(4 + int(floorf(float(depth) * 0.9)), 14)
@@ -395,7 +505,15 @@ func _build_themed_wave_plan(wave: int, theme_id: String) -> Array[Dictionary]:
 	]
 
 
-func _get_eligible_themes(wave: int) -> Array[String]:
+func _get_eligible_themes(wave: int, z2: bool = false) -> Array[String]:
+	if z2:
+		var eligible_z2: Array[String] = ["crane_flock", "shishi_phalanx"]
+		if wave >= 3:
+			eligible_z2.append("toad_crossfire")
+			eligible_z2.append("koi_rapids")
+		if wave >= 4:
+			eligible_z2.append("temple_vanguard")
+		return eligible_z2
 	var eligible: Array[String] = ["swarm_tide", "phalanx_march"]
 	if wave >= 3:
 		eligible.append("crossfire_gallery")
@@ -440,6 +558,18 @@ func _get_layout_display_name(layout_id: String) -> String:
 			return "Cross Bastion"
 		"prism_triad":
 			return "Prism Triad"
+		"dragon_gates":
+			return "Dragon Sluice Gates"
+		"lotus_ring":
+			return "Bagua Lotus Pillars"
+		"sunken_colonnade":
+			return "Tidal Colonnade"
+		"bagua_quartet":
+			return "Bagua Quartet"
+		"jade_cross":
+			return "Jade Sanctuary Cross"
+		"aqueduct_courtyard":
+			return "Aqueduct Courtyard"
 		_:
 			return "Classic Crypt"
 
@@ -456,34 +586,50 @@ func _get_theme_display_name(theme_id: String) -> String:
 			return "Minefield Crypt"
 		"elite_vanguard":
 			return "Elite Vanguard"
+		"crane_flock":
+			return "Jade Crane Flock"
+		"shishi_phalanx":
+			return "Shishi Guardian March"
+		"toad_crossfire":
+			return "Censer Toad Crossfire"
+		"koi_rapids":
+			return "Koi Aqueduct Rapids"
+		"temple_vanguard":
+			return "Cloister Elite Vanguard"
 		"mini_boss":
-			return "Crypt Guardian"
+			return "Temple Tortoise" if _is_sector_2() else "Crypt Guardian"
 		"sector_boss":
-			return "Abyss Boss"
+			return "Jade Water-Dragon" if _is_sector_2() else "Abyss Boss"
 		_:
-			return "Crypt Skirmish"
+			return "Temple Skirmish" if _is_sector_2() else "Crypt Skirmish"
 
 
 func _get_event_display_title(event_id: String) -> String:
 	match event_id:
 		"gilded_swarm":
 			return "GILDED SWARM"
+		"jade_flock":
+			return "GILDED CRANES"
 		"blood_moon":
 			return "BLOOD MOON (+50% LOOT)"
+		"tidal_monsoon":
+			return "TIDAL MONSOON (+50% LOOT)"
 		"cursed_altar":
 			return "CURSED ALTAR"
+		"sunken_shrine":
+			return "SUNKEN TIDE SHRINE"
 		_:
 			return ""
 
 
 func _apply_floor_event(event_id: String) -> void:
 	match event_id:
-		"blood_moon":
-			RunManager.active_floor_event = "blood_moon"
+		"blood_moon", "tidal_monsoon":
+			RunManager.active_floor_event = event_id
 			RunManager.floor_loot_multiplier = 1.5
 			if _arena != null and _arena.has_method("set_blood_moon_active"):
 				_arena.call("set_blood_moon_active", true)
-		"cursed_altar":
+		"cursed_altar", "sunken_shrine":
 			if _arena != null and _arena.has_method("spawn_cursed_altar"):
 				var player_pos := _player.global_position if is_instance_valid(_player) else Vector2(180.0, 490.0)
 				var altar_pos := Vector2(180.0, 305.0)
@@ -491,6 +637,22 @@ func _apply_floor_event(event_id: String) -> void:
 					altar_pos = _arena.call("get_safe_spawn_point", 105.0, player_pos)
 				var root := _entities_root if is_instance_valid(_entities_root) else get_parent()
 				_arena.call("spawn_cursed_altar", altar_pos, root)
+
+
+func _spawn_gilded_crane_flock(count: int) -> void:
+	var root := _entities_root if is_instance_valid(_entities_root) else get_parent()
+	if root == null:
+		return
+	var player_pos := _player.global_position if is_instance_valid(_player) else Vector2(180.0, 490.0)
+	for i in range(count):
+		var crane := JadeCrane.new()
+		crane.setup_context(_arena, root, _player, current_wave)
+		crane.global_position = _arena.call("get_safe_spawn_point", 115.0, player_pos) if (_arena != null and _arena.has_method("get_safe_spawn_point")) else Vector2(70.0 + float(i) * 50.0, 140.0)
+		crane.shard_value = 6
+		crane.xp_value = 18.0
+		crane.modulate = Color(1.0, 0.90, 0.42, 1.0)
+		root.add_child(crane)
+		_register_enemy(crane)
 
 
 func _spawn_gilded_bat_swarm(count: int) -> void:
@@ -604,8 +766,22 @@ func _spawn_single_enemy(
 			enemy = RoyalSlimeMiniboss.new()
 		"crystal_warden":
 			enemy = CrystalWardenBoss.new()
+		"jade_crane":
+			enemy = JadeCrane.new()
+		"censer_toad":
+			enemy = CenserToad.new()
+		"stone_shishi":
+			enemy = StoneShishi.new()
+		"temple_bell":
+			enemy = TempleBell.new()
+		"armored_koi":
+			enemy = ArmoredKoi.new()
+		"basalt_snapper":
+			enemy = BasaltSnapperMiniboss.new()
+		"leviathan_sluice":
+			enemy = LeviathanSluiceBoss.new()
 		_:
-			enemy = ShadowBat.new()
+			enemy = JadeCrane.new() if _is_sector_2() else ShadowBat.new()
 
 	enemy.setup_context(_arena, root, _player, current_wave)
 	enemy.global_position = spawn_pos
@@ -642,15 +818,15 @@ func _get_safe_spawn_for(etype: String, index: int, total: int) -> Vector2:
 	var player_pos := _player.global_position if is_instance_valid(_player) else Vector2(180.0, 490.0)
 
 	# Bosses always enter with dramatic centered positioning away from player
-	if etype == "crystal_warden" or etype == "royal_slime":
+	if etype == "crystal_warden" or etype == "royal_slime" or etype == "basalt_snapper" or etype == "leviathan_sluice":
 		var boss_y := 162.0 if player_pos.y > 290.0 else 470.0
 		var pos := Vector2(180.0, boss_y)
 		if _arena != null and _arena.has_method("clamp_point_inside_arena"):
 			return _arena.call("clamp_point_inside_arena", pos, 44.0)
 		return pos
 
-	# Lantern-Eyes love corners / upper flanks
-	if etype == "lantern_eye":
+	# Snipers love corners / upper flanks
+	if etype == "lantern_eye" or etype == "censer_toad":
 		var flanks: Array[Vector2] = [
 			Vector2(58.0, 96.0),
 			Vector2(302.0, 96.0),
@@ -661,8 +837,8 @@ func _get_safe_spawn_for(etype: String, index: int, total: int) -> Vector2:
 		if pick.distance_to(player_pos) >= 115.0:
 			return pick
 
-	# Rune Totems spawn comfortably in mid-arena bounce lanes
-	if etype == "rune_totem":
+	# Live Bumpers spawn comfortably in mid-arena bounce lanes
+	if etype == "rune_totem" or etype == "temple_bell":
 		var lane_x := 112.0 if (index % 2 == 0) else 248.0
 		if total == 1:
 			lane_x = 180.0

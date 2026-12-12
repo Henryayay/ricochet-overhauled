@@ -121,11 +121,63 @@ const ENEMY_SPECS: Dictionary = {
 		"color": Color("#546282"),
 		"accent": Color("#FFD54F"),
 	},
+	# Zone 2 Sunken Temple Mythic Units
+	"jade_crane": {
+		"path": SPRITE_ROOT + "jade_crane.png",
+		"size": Vector2i(48, 48),
+		"base_scale": 0.5,
+		"color": Color("#46B8A6"),
+		"accent": Color("#D8FFF4"),
+	},
+	"censer_toad": {
+		"path": SPRITE_ROOT + "censer_toad.png",
+		"size": Vector2i(56, 56),
+		"base_scale": 0.5,
+		"color": Color("#6A7D56"),
+		"accent": Color("#28E8D6"),
+	},
+	"stone_shishi": {
+		"path": SPRITE_ROOT + "stone_shishi.png",
+		"size": Vector2i(64, 64),
+		"base_scale": 0.5,
+		"color": Color("#8A8374"),
+		"accent": Color("#2EE6E6"),
+	},
+	"temple_bell": {
+		"path": SPRITE_ROOT + "temple_bell.png",
+		"size": Vector2i(56, 56),
+		"base_scale": 0.5,
+		"color": Color("#C28A38"),
+		"accent": Color("#4BF2E6"),
+	},
+	"armored_koi": {
+		"path": SPRITE_ROOT + "armored_koi.png",
+		"size": Vector2i(48, 48),
+		"base_scale": 0.5,
+		"color": Color("#D85432"),
+		"accent": Color("#FFD15C"),
+	},
+	"basalt_snapper": {
+		"path": SPRITE_ROOT + "basalt_snapper.png",
+		"size": Vector2i(128, 128),
+		"base_scale": 0.515,
+		"color": Color("#384B4E"),
+		"accent": Color("#28F0E8"),
+	},
+	"leviathan_sluice": {
+		"path": SPRITE_ROOT + "leviathan_sluice.png",
+		"size": Vector2i(192, 192),
+		"base_scale": 0.5,
+		"color": Color("#2B9E8F"),
+		"accent": Color("#FFCF4A"),
+	},
 }
 
 const ENEMY_ALIASES: Dictionary = {
 	"royal_slime_miniboss": "royal_slime",
 	"crystal_warden_boss": "crystal_warden",
+	"basalt_snapper_miniboss": "basalt_snapper",
+	"leviathan_sluice_boss": "leviathan_sluice",
 }
 
 const PICKUP_SPECS: Dictionary = {
@@ -213,6 +265,48 @@ const TILE_SPECS: Dictionary = {
 		"color": Color("#7A141C"),
 		"accent": Color("#F0C256"),
 	},
+	"floor_z2": {
+		"path": SPRITE_ROOT + "tile_floor_z2.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#4C5446"),
+		"accent": Color("#22A89C"),
+	},
+	"wall_z2": {
+		"path": SPRITE_ROOT + "tile_wall_z2.png",
+		"size": Vector2i(32, 32),
+		"color": Color("#5A584A"),
+		"accent": Color("#36C4B8"),
+	},
+	"pillar_z2": {
+		"path": SPRITE_ROOT + "tile_pillar_z2.png",
+		"size": Vector2i(56, 56),
+		"color": Color("#6B6452"),
+		"accent": Color("#32E6D6"),
+	},
+	"pillar_submerged_z2": {
+		"path": SPRITE_ROOT + "tile_pillar_submerged_z2.png",
+		"size": Vector2i(56, 56),
+		"color": Color("#246874"),
+		"accent": Color("#64E8E0"),
+	},
+	"sunken_shrine_altar": {
+		"path": SPRITE_ROOT + "sunken_shrine_altar.png",
+		"size": Vector2i(68, 68),
+		"color": Color("#2F7B78"),
+		"accent": Color("#FFE066"),
+	},
+	"leviathan_segment": {
+		"path": SPRITE_ROOT + "leviathan_segment.png",
+		"size": Vector2i(96, 96),
+		"color": Color("#2A9284"),
+		"accent": Color("#F5C443"),
+	},
+	"leviathan_tail_core": {
+		"path": SPRITE_ROOT + "leviathan_tail_core.png",
+		"size": Vector2i(96, 96),
+		"color": Color("#248A82"),
+		"accent": Color("#38F8FF"),
+	},
 }
 
 const BACKDROP_SPECS: Dictionary = {
@@ -222,6 +316,10 @@ const BACKDROP_SPECS: Dictionary = {
 	},
 	"sector1_arena": {
 		"path": SPRITE_ROOT + "bg_sector1_arena.png",
+		"size": Vector2i(720, 1280),
+	},
+	"sector2_arena": {
+		"path": SPRITE_ROOT + "bg_sector2_arena.png",
 		"size": Vector2i(720, 1280),
 	},
 }
@@ -256,6 +354,30 @@ const TRAIT_ICON_IDS: Array = [
 	"eclipse_singularity",
 	"tempest_of_ruin",
 	"crimson_sovereign",
+	# Zone 2: 6 Active Runes (2 Standard + 4 Rare)
+	"tidal_crest",
+	"sandstone_seal",
+	"maelstrom_core",
+	"shatterglass_tide",
+	"sunken_oath",
+	"abyssal_resonance",
+	# Zone 2: 4 Passives
+	"current_rider",
+	"pillar_breaker",
+	"acute_geometry",
+	"dredgers_luck",
+	# Zone 2: 7 Tier-1 Evolutions
+	"riptide_crusher",
+	"monsoon_arc",
+	"crystalline_tomb",
+	"abyssal_whirlpool",
+	"prismatic_undertow",
+	"trench_guillotine",
+	"sirens_chalice",
+	# Zone 2: 3 Tier-2 Apex Hybrids
+	"leviathan_maelstrom",
+	"sovereign_of_the_deep",
+	"tempest_refraction",
 ]
 
 static var _tex_cache: Dictionary = {}
@@ -465,6 +587,21 @@ static func get_tile_texture(kind: String) -> Texture2D:
 	if tex != null:
 		return tex
 	return _make_fallback_texture(spec["size"] as Vector2i, spec["color"] as Color, spec["accent"] as Color)
+
+
+## Returns a specific frame sliced from a multi-frame tile/prop spritesheet (e.g., pillar_z2, leviathan_segment).
+static func get_tile_frame(kind: String, frame_index: int = 0) -> Texture2D:
+	var key := kind.to_lower()
+	if not TILE_SPECS.has(key):
+		key = "floor"
+	var spec: Dictionary = TILE_SPECS[key]
+	var frame_size: Vector2i = spec["size"]
+	var sheet := _load_texture(spec["path"] as String)
+	if sheet == null:
+		return _make_fallback_texture(frame_size, spec["color"] as Color, spec["accent"] as Color)
+	if sheet.get_width() >= (frame_index + 1) * frame_size.x:
+		return _slice_frame(sheet, frame_index, frame_size)
+	return sheet
 
 
 ## Returns full-bleed HD 2x backdrop Texture2D ("title" or "sector1_arena").

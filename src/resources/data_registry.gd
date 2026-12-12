@@ -15,6 +15,13 @@ static var _rune_order: Array[String] = [
 	"void_tether",
 	"vampiric_rune",
 	"executioner_brand",
+	# Zone 2 Sunken Temple Runes (2 Standard + 4 Rare)
+	"tidal_crest",
+	"sandstone_seal",
+	"maelstrom_core",
+	"shatterglass_tide",
+	"sunken_oath",
+	"abyssal_resonance",
 ]
 static var _passive_order: Array[String] = [
 	"ricochet_mastery",
@@ -25,6 +32,11 @@ static var _passive_order: Array[String] = [
 	"glass_fang",
 	"tempo_surge",
 	"executioner_toll",
+	# Zone 2 Sunken Temple Passives
+	"current_rider",
+	"pillar_breaker",
+	"acute_geometry",
+	"dredgers_luck",
 ]
 static var _trait_order: Array[String] = []
 
@@ -36,11 +48,23 @@ static var _tier1_evolution_order: Array[String] = [
 	"abyssal_maul",
 	"frost_shatter",
 	"reaper_oath",
+	# Zone 2 Sunken Temple Evolutions
+	"riptide_crusher",
+	"monsoon_arc",
+	"crystalline_tomb",
+	"abyssal_whirlpool",
+	"prismatic_undertow",
+	"trench_guillotine",
+	"sirens_chalice",
 ]
 static var _tier2_apex_order: Array[String] = [
 	"eclipse_singularity",
 	"tempest_of_ruin",
 	"crimson_sovereign",
+	# Zone 2 Sunken Temple Apex Hybrids
+	"leviathan_maelstrom",
+	"sovereign_of_the_deep",
+	"tempest_refraction",
 ]
 static var _fusion_order: Array[String] = []
 
@@ -271,6 +295,90 @@ static func _init_traits() -> void:
 		"rune",
 		true
 	)
+	_add_trait(
+		"tidal_crest",
+		"Tidal Crest",
+		"Hits Soak foes (+25% Tide/Elec/Frost DMG) and erupt in a 34px Wave Splash.",
+		[
+			"Hits Soak targets (+25% Tide/Elec/Frost DMG) and splash 34px for 25% Weapon DMG.",
+			"Wave Splash deals 35% Weapon DMG and pushes light foes off-angle.",
+			"Wave Splash deals 45% Weapon DMG with heavy knockback (+30% Soaked DMG).",
+		],
+		Color(0.22, 0.80, 0.96),
+		"tide",
+		"rune",
+		false
+	)
+	_add_trait(
+		"sandstone_seal",
+		"Sandstone Seal",
+		"Calcifies foes (-20% speed) and empowers wall & pillar slams.",
+		[
+			"Hits Calcify (-20% speed) & deal +25% wall-slam crush damage.",
+			"Stronger Calcify (-28% speed) & +40% wall-slam crush damage.",
+			"Heavy Calcify (-35% speed); wall slams briefly Petrify non-bosses.",
+		],
+		Color(0.84, 0.68, 0.42),
+		"earth",
+		"rune",
+		false
+	)
+	_add_trait(
+		"maelstrom_core",
+		"Maelstrom Core",
+		"Rare: Bank hits spawn a 42px whirlpool pulling packs into clean rebound lanes.",
+		[
+			"Rare: Bank-shot impacts spawn a compact 42px whirlpool pulling foes cleanly.",
+			"Stronger 46px whirlpool dealing ticking Hydro DMG to dragged targets.",
+			"Dense 50px whirlpool grinding Soaked packs into lethal bank-shot lines.",
+		],
+		Color(0.20, 0.88, 0.84),
+		"vortex",
+		"rune",
+		true
+	)
+	_add_trait(
+		"shatterglass_tide",
+		"Shatterglass Tide",
+		"Rare: Hitting Soaked or Brittle foes releases 2 aimed rebound crystal splinters.",
+		[
+			"Rare: Soaked or Brittle hits fire 2 aimed splinters (32% Weapon DMG) along rebound.",
+			"Fires 3 aimed splinters (38% Weapon DMG) spreading Frost & Soak.",
+			"Fires 3 piercing splinters (45% Weapon DMG) down clean bank-shot vectors.",
+		],
+		Color(0.60, 0.94, 1.0),
+		"crystal",
+		"rune",
+		true
+	)
+	_add_trait(
+		"sunken_oath",
+		"Sunken Oath",
+		"Rare: Rebounds stack Oath (+10% bank DMG, max 4) and shatter Boss Posture.",
+		[
+			"Rare: Each wall/pillar rebound grants +10% Bank DMG (max 4) & +20% Posture DMG.",
+			"+14% Bank DMG per rebound (max 4) & +32% Boss Posture break.",
+			"+18% Bank DMG per rebound (max 4) & +45% Boss Posture break.",
+		],
+		Color(0.92, 0.78, 0.34),
+		"oath",
+		"rune",
+		true
+	)
+	_add_trait(
+		"abyssal_resonance",
+		"Abyssal Resonance",
+		"Rare: Wall bounces emit a 46px sonar ring cancelling light bullets & shocking Soaked foes.",
+		[
+			"Rare: Every 3rd wall bounce emits a 46px sonar ring (30% DMG, cancels pellets).",
+			"Triggers every 2nd wall bounce (38% DMG) shocking Soaked foes.",
+			"Every 2nd bounce emits a 52px sonar ring (48% DMG to Soaked targets).",
+		],
+		Color(0.38, 0.64, 1.0),
+		"resonance",
+		"rune",
+		true
+	)
 
 	# --------------------------------------------------------------------------
 	# 8 Tactical Passives (kind = "passive", max_level = 3, ZERO Magnet)
@@ -387,6 +495,62 @@ static func _init_traits() -> void:
 		"passive",
 		false
 	)
+	_add_trait(
+		"current_rider",
+		"Current Rider",
+		"Hydro-Skimming across water channels boosts speed & next weapon shot DMG.",
+		[
+			"Hydro-Skimming grants +22% speed surge & +12% next weapon shot DMG.",
+			"+28% Hydro-Skim surge & +20% next shot DMG.",
+			"+35% Hydro-Skim surge, +30% next shot DMG & Soak wake.",
+		],
+		Color(0.28, 0.88, 0.94),
+		"mobility",
+		"passive",
+		false
+	)
+	_add_trait(
+		"pillar_breaker",
+		"Pillar Breaker",
+		"Pillar & totem rebounds boost DMG (+25%/40%/60%) and trigger a 36px tremor.",
+		[
+			"Pillar/totem rebounds add +25% DMG & emit a 36px tremor wave.",
+			"+40% Pillar-Bounce DMG & stronger 40px tremor wave.",
+			"+60% Pillar-Bounce DMG & 44px tremor staggering nearby foes.",
+		],
+		Color(0.90, 0.66, 0.34),
+		"impact",
+		"passive",
+		false
+	)
+	_add_trait(
+		"acute_geometry",
+		"Acute Geometry",
+		"Rapid consecutive wall rebounds boost Bank-Shot Crit DMG (+25%/40%/55%).",
+		[
+			"Rebounds within 0.45s add +25% Bank-Shot Crit DMG.",
+			"Rebounds within 0.55s add +40% Bank-Shot Crit DMG.",
+			"Rebounds within 0.65s add +55% Bank-Shot Crit DMG & +10% bounce speed.",
+		],
+		Color(0.54, 0.96, 0.72),
+		"ricochet",
+		"passive",
+		false
+	)
+	_add_trait(
+		"dredgers_luck",
+		"Dredger's Luck",
+		"Raises Rare Rune odds & Relic Shards dropped by Soaked foes.",
+		[
+			"+15% Rare Rune draft odds & +15% Shards from Soaked enemies.",
+			"+30% Rare Rune odds & +25% Shards from Soaked enemies.",
+			"+45% Rare Rune odds, +35% Soaked Shards & +15% Elite BP chance.",
+		],
+		Color(1.0, 0.84, 0.36),
+		"economy",
+		"passive",
+		false
+	)
 
 
 static func _add_trait(
@@ -470,9 +634,72 @@ static func _init_fusions() -> void:
 		Color(0.96, 0.24, 0.42),
 		1
 	)
+	_add_fusion(
+		"riptide_crusher",
+		"Riptide Crusher",
+		"tidal_crest",
+		"sandstone_seal",
+		"Wave Splashes slam Soaked foes into walls & pillars for 2.4x Hydro-Crush DMG!",
+		Color(0.32, 0.84, 0.88),
+		1
+	)
+	_add_fusion(
+		"monsoon_arc",
+		"Monsoon Arc",
+		"tidal_crest",
+		"storm_conduit",
+		"Chain lightning arcs fiercely across Soaked enemies with +65% Monsoon Surge DMG!",
+		Color(0.30, 0.90, 1.0),
+		1
+	)
+	_add_fusion(
+		"crystalline_tomb",
+		"Crystalline Tomb",
+		"sandstone_seal",
+		"rime_shard",
+		"Calcified & Brittle foes shatter on wall impact, firing razor cryo-stone splinters!",
+		Color(0.68, 0.92, 0.98),
+		1
+	)
+	_add_fusion(
+		"abyssal_whirlpool",
+		"Abyssal Whirlpool",
+		"maelstrom_core",
+		"void_tether",
+		"Whirlpools fuse with Void pulls (54px cap), grinding packed enemies down clean corridors!",
+		Color(0.36, 0.72, 0.96),
+		1
+	)
+	_add_fusion(
+		"prismatic_undertow",
+		"Prismatic Undertow",
+		"shatterglass_tide",
+		"phantom_echo",
+		"Echo strikes split along bank trajectories into 3 crystal rebound rays!",
+		Color(0.72, 0.86, 1.0),
+		1
+	)
+	_add_fusion(
+		"trench_guillotine",
+		"Trench Guillotine",
+		"sunken_oath",
+		"executioner_brand",
+		"3+ Oath Bank-Shots cleave Shishi & Tortoise shields and crush Boss Posture (+55%)!",
+		Color(0.98, 0.80, 0.28),
+		1
+	)
+	_add_fusion(
+		"sirens_chalice",
+		"Siren's Chalice",
+		"abyssal_resonance",
+		"vampiric_rune",
+		"Sonar rings drain resonant droplets from bleeding Soaked foes into rapid Blood Surges!",
+		Color(0.84, 0.34, 0.64),
+		1
+	)
 
 	# --------------------------------------------------------------------------
-	# 3 Tier-2 Apex Hybrids (tier = 2, require 2 Tier-1 Evolutions + Apothecary T4+)
+	# 6 Tier-2 Apex Hybrids (tier = 2, require 2 Tier-1 Evolutions + Alchemist T4+)
 	# --------------------------------------------------------------------------
 	_add_fusion(
 		"eclipse_singularity",
@@ -499,6 +726,33 @@ static func _init_fusions() -> void:
 		"hemo_pyre",
 		"APEX: Unlock Charge T4; Hemopyre & Executes launch 3 aimed piercing ricochet crimson daggers!",
 		Color(1.0, 0.76, 0.24),
+		2
+	)
+	_add_fusion(
+		"leviathan_maelstrom",
+		"Leviathan Maelstrom",
+		"abyssal_whirlpool",
+		"monsoon_arc",
+		"APEX: Whirlpools conduct aimed Monsoon lightning lances down your shot vector through Soaked packs!",
+		Color(0.24, 0.96, 0.92),
+		2
+	)
+	_add_fusion(
+		"sovereign_of_the_deep",
+		"Sovereign of the Deep",
+		"trench_guillotine",
+		"sirens_chalice",
+		"APEX: Unlock Charge T4; 3+ Bank Rebounds launch twin piercing Jade Trident rays & surge +HP!",
+		Color(0.96, 0.84, 0.36),
+		2
+	)
+	_add_fusion(
+		"tempest_refraction",
+		"Tempest Refraction",
+		"prismatic_undertow",
+		"crystalline_tomb",
+		"APEX: Shattered & Calcified targets refract aimed weapon shots along +25/-25 deg crystal rays!",
+		Color(0.68, 0.98, 1.0),
 		2
 	)
 
@@ -531,6 +785,14 @@ static func _init_enemies() -> void:
 	_add_enemy("puffer_shroom", "Puffer-Shroom", "Spiked Hazard", 28.0, 6.5, 38.0, 15.0, 2, false, true, false, false, false, 0.35, 1, 12.0)
 	_add_enemy("royal_slime", "Dread Ironlord", "Mini-Boss", 1050.0, 165.0, 50.0, 105.0, 20, false, false, false, true, true, 0.65, 1, 28.0)
 	_add_enemy("crystal_warden", "The Obsidian Warden", "Sector Boss", 2750.0, 400.0, 52.0, 220.0, 55, false, false, false, true, true, 0.65, 1, 38.0)
+	# Zone 2: Sunken Temple Mythic Roster
+	_add_enemy("jade_crane", "Jade Crane", "Swarmer", 24.0, 4.8, 78.0, 9.0, 2, true, false, false, false, false, 0.35, 1, 10.0)
+	_add_enemy("censer_toad", "Censer Toad", "Tide Spitter", 52.0, 14.0, 48.0, 18.0, 5, false, false, false, false, false, 0.35, 1, 13.0)
+	_add_enemy("stone_shishi", "Stone Shishi", "Guardian Lion", 72.0, 21.0, 40.0, 21.0, 6, false, false, false, false, true, 0.35, 1, 15.0)
+	_add_enemy("temple_bell", "Temple Bell", "Resonant Bumper", 165.0, 40.0, 24.0, 30.0, 9, false, false, true, false, false, 0.35, 1, 16.0)
+	_add_enemy("armored_koi", "Armored Koi", "Spiked Swimmer", 36.0, 8.0, 64.0, 16.0, 4, false, true, false, false, false, 0.35, 1, 12.0)
+	_add_enemy("basalt_snapper", "Xuanwu, Basalt Tortoise", "Mini-Boss", 1280.0, 200.0, 46.0, 125.0, 24, false, false, false, true, true, 0.60, 1, 29.0)
+	_add_enemy("leviathan_sluice", "Ao-Run, Jade Water-Dragon", "Sector Boss", 3350.0, 460.0, 56.0, 260.0, 68, false, false, false, true, true, 0.58, 1, 36.0)
 
 
 static func _add_enemy(
@@ -582,6 +844,17 @@ static func _init_sectors() -> void:
 	s1.floor_tint = Color(0.11, 0.13, 0.20, 1.0)
 	s1.rune_color = Color(0.24, 0.85, 0.96, 1.0)
 	_sectors[s1.id] = s1
+
+	var s2 := SectorData.new()
+	s2.id = "sector_2"
+	s2.display_name = "Sunken Temple"
+	s2.subtitle = "Sector 2 — Dragon-Spout Aqueduct & Tidal Pillars"
+	s2.total_waves = 10
+	s2.arena_rect = Rect2(16, 44, 328, 560)
+	s2.chamfer_size = 34.0
+	s2.floor_tint = Color(0.08, 0.24, 0.26, 1.0)
+	s2.rune_color = Color(0.24, 0.92, 0.88, 1.0)
+	_sectors[s2.id] = s2
 
 
 # ------------------------------------------------------------------------------

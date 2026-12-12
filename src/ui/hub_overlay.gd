@@ -53,6 +53,8 @@ var _hero_name_lbl: Label
 var _hero_sub_lbl: Label
 var _hero_how_lbl: Label
 var _hero_chips_hbox: HBoxContainer
+var _sector_1_btn: Button
+var _sector_2_btn: Button
 var _descend_btn: Button
 
 # Tab 1: Sanctuary
@@ -493,6 +495,34 @@ func _build_heroes_tab() -> Control:
 	UITheme.apply_body_label(ctrl_lbl, 10, UITheme.TEXT_MUTED)
 	vbox.add_child(ctrl_lbl)
 
+	# Sector Selector Row (Sector 1 vs Sector 2 Sunken Temple)
+	var sector_row := HBoxContainer.new()
+	sector_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(sector_row)
+
+	_sector_1_btn = Button.new()
+	_sector_1_btn.text = "I: RUNE PIT"
+	_sector_1_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sector_1_btn.custom_minimum_size = Vector2(0, 28)
+	_sector_1_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		MetaManager.set_selected_sector("sector_1")
+		_refresh_hero_spotlight()
+	)
+	sector_row.add_child(_sector_1_btn)
+
+	_sector_2_btn = Button.new()
+	_sector_2_btn.text = "II: SUNKEN TEMPLE"
+	_sector_2_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sector_2_btn.custom_minimum_size = Vector2(0, 28)
+	_sector_2_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		if MetaManager.is_zone_2_unlocked():
+			MetaManager.set_selected_sector("sector_2")
+			_refresh_hero_spotlight()
+	)
+	sector_row.add_child(_sector_2_btn)
+
 	# Primary Ember Embark CTA
 	_descend_btn = Button.new()
 	_descend_btn.text = "DESCEND"
@@ -714,6 +744,20 @@ func _refresh_hero_spotlight(animate_pop: bool = false) -> void:
 	for chip_txt in chips:
 		_hero_chips_hbox.add_child(UITheme.make_chip(str(chip_txt), hero.accent_color, false, 10))
 
+	if _sector_1_btn != null and _sector_2_btn != null:
+		var z2_open := MetaManager.is_zone_2_unlocked()
+		var sel_sec := MetaManager.get_selected_sector_id()
+		UITheme.apply_button_style(_sector_1_btn, "gold" if sel_sec == "sector_1" else "ghost", Color(1.0, 0.98, 0.90) if sel_sec == "sector_1" else UITheme.TEXT_MUTED, 10, 6)
+		_sector_2_btn.disabled = not z2_open
+		if not z2_open:
+			_sector_2_btn.text = "II: LOCKED (F10 + 3xT3)"
+			UITheme.apply_button_style(_sector_2_btn, "ghost", UITheme.TEXT_MUTED, 9, 6)
+		else:
+			_sector_2_btn.text = "II: SUNKEN TEMPLE"
+			UITheme.apply_button_style(_sector_2_btn, "gold" if sel_sec == "sector_2" else "ghost", Color(0.55, 0.98, 0.94) if sel_sec == "sector_2" else UITheme.TEXT_SECONDARY, 10, 6)
+		if _descend_btn != null:
+			_descend_btn.text = "DESCEND • SUNKEN TEMPLE" if sel_sec == "sector_2" else "DESCEND"
+
 
 func _play_hero_ready_flourish(restart_anim: bool = true) -> void:
 	if _hero_sprite == null or not _hero_sprite.is_inside_tree():
@@ -735,6 +779,8 @@ func _rebuild_codex() -> void:
 	if _codex_list_vbox == null:
 		return
 	var is_apex := (_codex_filter == "apex")
+	_codex_evo_btn.text = "EVOLUTIONS (%d)" % DataRegistry.get_tier1_evolutions().size()
+	_codex_apex_btn.text = "APEX HYBRIDS (%d)" % DataRegistry.get_tier2_apex_hybrids().size()
 	UITheme.apply_button_style(_codex_evo_btn, "gold" if not is_apex else "ghost", Color(1.0, 0.98, 0.90) if not is_apex else UITheme.TEXT_MUTED, 10, 8)
 	UITheme.apply_button_style(_codex_apex_btn, "ember" if is_apex else "ghost", Color(1.0, 0.98, 0.90) if is_apex else UITheme.TEXT_MUTED, 10, 8)
 

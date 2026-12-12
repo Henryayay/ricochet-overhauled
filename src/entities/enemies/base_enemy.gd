@@ -45,6 +45,11 @@ var brittle_amp: float = 0.0
 var mark_stacks: int = 0
 var mark_timer: float = 0.0
 var stun_timer: float = 0.0
+var soak_timer: float = 0.0
+var calcify_timer: float = 0.0
+var calcify_slow_ratio: float = 0.0
+var _water_check_accum: float = 0.0
+var _wall_slam_cd: float = 0.0
 
 # Elite affix runtime state
 var _armor_intact: bool = false
@@ -311,6 +316,20 @@ func _physics_process(delta: float) -> void:
 
 	if stun_timer > 0.0:
 		stun_timer = maxf(0.0, stun_timer - delta)
+	if soak_timer > 0.0:
+		soak_timer = maxf(0.0, soak_timer - delta)
+	if calcify_timer > 0.0:
+		calcify_timer = maxf(0.0, calcify_timer - delta)
+		if calcify_timer <= 0.0:
+			calcify_slow_ratio = 0.0
+	if _wall_slam_cd > 0.0:
+		_wall_slam_cd = maxf(0.0, _wall_slam_cd - delta)
+
+	_water_check_accum += delta
+	if _water_check_accum >= 0.22:
+		_water_check_accum = 0.0
+		if _arena_ref != null and _arena_ref.has_method("is_point_in_water") and bool(_arena_ref.call("is_point_in_water", global_position)):
+			soak_timer = maxf(soak_timer, 0.85)
 
 	_tick_damage_statuses(delta)
 	if _is_dead:
@@ -334,8 +353,12 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity = Vector2.ZERO
 
+	var pre_kb := _knockback_vel.length()
 	velocity += _knockback_vel
 	move_and_slide()
+	if pre_kb >= 145.0 and is_hit_wall() and _wall_slam_cd <= 0.0:
+		_wall_slam_cd = 0.45
+		_trigger_wall_slam_crush(pre_kb)
 	if _arena_ref != null and _arena_ref.has_method("clamp_point_inside_arena"):
 		global_position = _arena_ref.call("clamp_point_inside_arena", global_position, maxf(collision_radius - 1.5, 6.0))
 	else:
@@ -376,6 +399,10 @@ func _update_visual_state() -> void:
 		_sprite.modulate = Color(1.0, 0.44, 0.36, 1.0)
 	elif chill_timer > 0.0:
 		_sprite.modulate = Color(0.62, 0.90, 1.0, 1.0)
+	elif soak_timer > 0.0:
+		_sprite.modulate = Color(0.56, 0.92, 0.96, 1.0)
+	elif calcify_timer > 0.0:
+		_sprite.modulate = Color(0.88, 0.80, 0.62, 1.0)
 	elif burn_timer > 0.0:
 		_sprite.modulate = Color(1.0, 0.78, 0.56, 1.0)
 	elif is_elite:
@@ -406,6 +433,8 @@ func _check_player_contact(player: Node2D) -> void:
 func get_player() -> Node2D:
 	if _player_ref != null and is_instance_valid(_player_ref):
 		return _player_ref
+	if not is_inside_tree():
+		return null
 	var tree := get_tree()
 	if tree == null:
 		return null
@@ -429,6 +458,8 @@ func get_effective_speed() -> float:
 		spd *= 1.45
 	if chill_timer > 0.0:
 		spd *= (1.0 - clampf(chill_slow_ratio, 0.0, 0.75))
+	if calcify_timer > 0.0:
+		spd *= (1.0 - clampf(calcify_slow_ratio, 0.0, 0.55))
 	return spd
 
 
@@ -450,6 +481,49 @@ func is_marked() -> bool:
 
 func is_stunned() -> bool:
 	return stun_timer > 0.0
+
+
+func is_soaked() -> bool:
+	return soak_timer > 0.0
+
+
+func is_calcified() -> bool:
+	return calcify_timer > 0.0
+
+
+func apply_soak(duration: float = 4.5) -> void:
+	if _is_dead:
+		return
+	soak_timer = maxf(soak_timer, duration)
+
+
+func apply_calcify(duration: float = 4.0, slow_ratio: float = 0.20) -> void:
+	if _is_dead:
+		return
+	calcify_timer = maxf(calcify_timer, duration)
+	calcify_slow_ratio = maxf(calcify_slow_ratio, clampf(slow_ratio, 0.0, 0.55))
+
+
+func _trigger_wall_slam_crush(kb_speed: float) -> void:
+	if _is_dead:
+		return
+	var seal_lv := RunManager.get_rune_level("sandstone_seal") if RunManager != null and RunManager.has_method("get_rune_level") else 0
+	var mason_bonus := MetaManager.get_wall_slam_bonus() if MetaManager != null and MetaManager.has_method("get_wall_slam_bonus") else 0.0
+	if seal_lv <= 0 and mason_bonus <= 0.0 and not (RunManager != null and RunManager.has_fusion("riptide_crusher")) and not (RunManager != null and RunManager.has_fusion("crystalline_tomb")):
+		return
+	var crush_mult := 0.25 if seal_lv == 1 else (0.40 if seal_lv == 2 else (0.55 if seal_lv >= 3 else 0.0))
+	if RunManager != null and RunManager.has_fusion("riptide_crusher") and soak_timer > 0.0:
+		crush_mult += 1.4
+	var base_slam := maxf(16.0, kb_speed * 0.14) * (1.0 + crush_mult + mason_bonus)
+	if seal_lv >= 3 and not is_boss:
+		apply_stun(0.6)
+	take_hit(base_slam, Vector2.ZERO, "wall_slam", true, 0.0, 1, true)
+	if not _is_dead and RunManager != null and RunManager.has_fusion("crystalline_tomb") and chill_timer > 0.0 and calcify_timer > 0.0:
+		var tree := get_tree()
+		if tree != null:
+			for e_var in tree.get_nodes_in_group("enemies"):
+				if is_instance_valid(e_var) and e_var != self and e_var is Node2D and (e_var as Node2D).global_position.distance_to(global_position) <= 48.0 and e_var.has_method("take_hit"):
+					e_var.call("take_hit", base_slam * 0.75, ((e_var as Node2D).global_position - global_position).normalized(), "shatter", true, 80.0, 1, true)
 
 
 func _tick_damage_statuses(delta: float) -> void:
@@ -669,6 +743,13 @@ func take_hit(
 					p_gain = 1.05
 				if is_bank_shot:
 					p_gain += 0.85
+				var oath_lv := RunManager.get_rune_level("sunken_oath") if RunManager != null and RunManager.has_method("get_rune_level") else 0
+				if oath_lv > 0:
+					p_gain *= (1.0 + [0.0, 0.20, 0.32, 0.45][clampi(oath_lv, 0, 3)])
+				if RunManager != null and RunManager.has_fusion("trench_guillotine"):
+					p_gain *= 1.55
+				if MetaManager != null and MetaManager.has_method("get_posture_break_bonus"):
+					p_gain *= (1.0 + float(MetaManager.call("get_posture_break_bonus")))
 				boss_posture_damage += p_gain
 				if boss_posture_damage >= boss_posture_max:
 					boss_posture_damage = 0.0
@@ -708,7 +789,11 @@ func take_hit(
 					mult = 0.25
 			else:
 				_shield_hits += 1
-				var breaks_guard := can_crack_shield or charge_tier >= 1 or _shield_hits >= 2
+				var trench_cleave := false
+				var p_ref := get_player()
+				if is_bank_shot and RunManager != null and RunManager.has_fusion("trench_guillotine") and p_ref != null and p_ref.get("_oath_stacks") != null and int(p_ref.get("_oath_stacks")) >= 3:
+					trench_cleave = true
+				var breaks_guard := can_crack_shield or charge_tier >= 1 or _shield_hits >= 2 or trench_cleave
 				if breaks_guard:
 					_shield_hits = 0
 					shield_cracked_timer = 3.5
@@ -777,19 +862,38 @@ func take_hit(
 			if exec_lv > 0:
 				mult *= (1.0 + 0.22 * float(exec_lv))
 
+	# Soaked elemental amplification (+25% / +30% Tidal Crest Lv.3 on elemental/tide hits)
+	if soak_timer > 0.0:
+		var is_elem := source_type in ["tide", "lightning", "storm_lance", "shatter", "crystal_splinter", "monsoon", "whirlpool", "sonar", "pillar_tremor", "tide_trident"]
+		var tidal_lv := RunManager.get_rune_level("tidal_crest") if RunManager != null and RunManager.has_method("get_rune_level") else 0
+		if is_elem or (tidal_lv > 0 and source_type == "weapon"):
+			mult *= (1.30 if tidal_lv >= 3 else 1.25)
+
 	# Boss Aegis Prism ward (reduces non-weakspot direct damage while tethered relay crystals stand)
 	if is_boss and boss_aegis_shield_mult < 0.99 and not is_crit:
 		mult *= boss_aegis_shield_mult
 
-	# Bank-Shot-Only Crit Rule: direct non-flank hits deal flat 1.0x; Bank Shots earn +20% & Bank Crits!
+	# Bank-Shot-Only Crit Rule: direct non-flank hits deal flat 1.0x; Bank Shots earn +20% (+Stonecarver Kiln) & Bank Crits!
 	if is_bank_shot and mult >= 0.65:
-		mult *= 1.20
+		var bank_base := 1.20 + (MetaManager.get_bank_base_bonus() if MetaManager != null and MetaManager.has_method("get_bank_base_bonus") else 0.0)
+		var p_node := get_player()
+		var oath_lv := RunManager.get_rune_level("sunken_oath") if RunManager != null and RunManager.has_method("get_rune_level") else 0
+		if oath_lv > 0 and p_node != null and p_node.get("_oath_stacks") != null:
+			var stacks := mini(4, int(p_node.get("_oath_stacks")))
+			bank_base += float(stacks) * [0.0, 0.10, 0.14, 0.18][clampi(oath_lv, 0, 3)]
+		mult *= bank_base
+		var acute_dmg := 0.0
+		if p_node != null and p_node.get("_acute_crit_window") != null and float(p_node.get("_acute_crit_window")) > 0.0:
+			var ag_lv := RunManager.get_passive_level("acute_geometry")
+			acute_dmg = [0.0, 0.25, 0.40, 0.55][clampi(ag_lv, 0, 3)]
 		if not is_crit:
 			var bank_crit_prob := 0.55 + total_crit_chance
 			var overflow_dmg := maxf(0.0, bank_crit_prob - 1.0) * 0.85
 			if randf() < minf(bank_crit_prob, 1.0):
 				is_crit = true
-				mult *= (1.65 + total_crit_dmg_bonus + overflow_dmg)
+				mult *= (1.65 + total_crit_dmg_bonus + acute_dmg + overflow_dmg)
+		elif acute_dmg > 0.0:
+			mult *= (1.0 + acute_dmg * 0.5)
 
 	var actual_damage := maxf(1.0, damage * mult)
 	hp = maxf(0.0, hp - actual_damage)
@@ -801,7 +905,8 @@ func take_hit(
 		trigger_bumper_flash()
 
 	if knockback > 0.0:
-		_knockback_vel += incoming_dir * knockback * (1.0 - clampf(knockback_resistance, 0.0, 0.96))
+		var soaked_kb := 1.30 if soak_timer > 0.0 else 1.0
+		_knockback_vel += incoming_dir * knockback * soaked_kb * (1.0 - clampf(knockback_resistance, 0.0, 0.96))
 
 	if AudioManager != null and AudioManager.has_method("play_hit"):
 		AudioManager.play_hit(is_crit)
@@ -1045,6 +1150,10 @@ func _spawn_loot() -> void:
 	# Relic shards (~60% tighter curve; depth adds +6%/floor)
 	if shard_value > 0:
 		var depth_bonus := int(round(float(shard_value) * (1.0 + float(maxi(wave_number - 1, 0)) * 0.06)))
+		if soak_timer > 0.0 and RunManager != null and RunManager.has_method("get_passive_level"):
+			var dl_lv := int(RunManager.call("get_passive_level", "dredgers_luck"))
+			if dl_lv > 0:
+				depth_bonus = maxi(depth_bonus + 1, int(round(float(depth_bonus) * (1.0 + [0.0, 0.15, 0.25, 0.35][clampi(dl_lv, 0, 3)]))))
 		var shard_drops := 8 if is_boss else (3 if is_elite else (2 if depth_bonus >= 5 else 1))
 		var base_per := maxi(1, int(floor(float(depth_bonus) / float(shard_drops))))
 		var rem := maxi(0, depth_bonus - base_per * shard_drops)
@@ -1069,11 +1178,13 @@ func _spawn_loot() -> void:
 	# Boss & Elite Sanctuary Blueprint drops
 	var bp_drop := 0
 	if is_boss:
-		bp_drop = 2 if enemy_id == "crystal_warden" else 1
+		bp_drop = 2 if (enemy_id == "crystal_warden" or enemy_id == "leviathan_sluice") else 1
 	elif is_elite:
 		var elite_bp_chance := 0.20
 		if MetaManager != null and MetaManager.has_method("get_elite_blueprint_chance"):
 			elite_bp_chance = float(MetaManager.call("get_elite_blueprint_chance"))
+		if RunManager != null and RunManager.has_method("get_passive_level") and int(RunManager.call("get_passive_level", "dredgers_luck")) >= 3:
+			elite_bp_chance += 0.15
 		if elite_bp_chance > 0.0 and randf() <= elite_bp_chance:
 			bp_drop = 1
 	if bp_drop > 0 and RunManager != null and RunManager.has_method("add_run_blueprints"):

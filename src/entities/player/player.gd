@@ -88,6 +88,16 @@ var _grazed_cooldowns: Dictionary = {}
 var _trail_points: PackedVector2Array = PackedVector2Array()
 var _trail_gradient: Gradient = null
 var _last_trail_tier: int = -1
+var _extra_fatal_saves: int = 0
+var _hydro_skim_boosted_this_launch: bool = false
+var _skim_fx_cd: float = 0.0
+var _tidal_grace_timer: float = 0.0
+var _last_bounce_clock: float = -10.0
+var _acute_crit_window: float = 0.0
+var _current_rider_empowered: bool = false
+var _pillar_empowered_bonus: float = 0.0
+var _oath_stacks: int = 0
+var _elapsed_time: float = 0.0
 
 @onready var _sprite: AnimatedSprite2D = $AnimatedSprite2D
 @onready var _trail: Line2D = $ChargeTrail
@@ -220,6 +230,19 @@ func reset_for_run(new_hero_id: String, spawn_pos: Vector2 = Vector2(180.0, 500.
 	has_blood_shield = false
 	if MetaManager != null and MetaManager.has_method("has_blood_shield_perk"):
 		has_blood_shield = bool(MetaManager.call("has_blood_shield_perk"))
+	_extra_fatal_saves = 0
+	if MetaManager != null and MetaManager.has_method("get_extra_fatal_saves"):
+		_extra_fatal_saves = int(MetaManager.call("get_extra_fatal_saves"))
+	elif has_blood_shield:
+		_extra_fatal_saves = 1
+	_hydro_skim_boosted_this_launch = false
+	_skim_fx_cd = 0.0
+	_tidal_grace_timer = 0.0
+	_last_bounce_clock = -10.0
+	_acute_crit_window = 0.0
+	_current_rider_empowered = false
+	_pillar_empowered_bonus = 0.0
+	_oath_stacks = 0
 	_hit_flash_timer = 0.0
 	_outline_pulse_time = 0.0
 	invuln_timer = 0.0
@@ -440,6 +463,10 @@ func _perform_launch(dir: Vector2, power_ratio: float) -> void:
 	_kip_bounce_streak = 0
 	_wall_bounce_fx_cd = 0.0
 	_launch_bounce_count = 0
+	_hydro_skim_boosted_this_launch = false
+	_current_rider_empowered = false
+	_pillar_empowered_bonus = 0.0
+	_oath_stacks = 0
 	_sync_shadow_phase_collision()
 
 	AudioManager.play_launch(clamped_power)
@@ -542,7 +569,17 @@ func fire_signature_weapon(
 	trigger_side_splits: bool = true
 ) -> void:
 	var dir := aim_dir.normalized() if aim_dir.length_squared() > 0.001 else last_aim_dir
-	var base_dmg := RunManager.get_weapon_damage(hero_data.base_weapon_damage, tier) * power_scale
+	var eff_scale := power_scale
+	if trigger_side_splits:
+		if _current_rider_empowered:
+			var cr_lv := RunManager.get_trait_level("current_rider")
+			var cr_bonus: Array[float] = [0.0, 0.12, 0.20, 0.30]
+			eff_scale *= (1.0 + cr_bonus[clampi(cr_lv, 0, 3)])
+			_current_rider_empowered = false
+		if _pillar_empowered_bonus > 0.0:
+			eff_scale *= (1.0 + _pillar_empowered_bonus)
+			_pillar_empowered_bonus = 0.0
+	var base_dmg := RunManager.get_weapon_damage(hero_data.base_weapon_damage, tier) * eff_scale
 	var container := _get_entities_container()
 
 	if hero_id == "bramble":
@@ -577,12 +614,43 @@ func _physics_process(delta: float) -> void:
 	if not RunManager.is_run_active or hp <= 0:
 		return
 
+	# Check Sector 2 Aqueduct Water Hydro-Skim!
+	var spd := velocity.length()
+	var arena := _find_arena()
+	var in_water := arena != null and arena.has_method("is_point_in_water") and bool(arena.call("is_point_in_water", global_position))
+	var hydro_skimming := in_water and spd >= 280.0
+	if hydro_skimming:
+		var cr_lv := RunManager.get_trait_level("current_rider")
+		var meta_skim := MetaManager.get_hydro_skim_bonus() if MetaManager != null and MetaManager.has_method("get_hydro_skim_bonus") else 0.0
+		var cr_spd: Array[float] = [0.0, 0.22, 0.28, 0.35]
+		if not _hydro_skim_boosted_this_launch:
+			_hydro_skim_boosted_this_launch = true
+			var boost_mult := 1.18 + meta_skim + cr_spd[clampi(cr_lv, 0, 3)] * 0.45
+			var cap_spd := hero_data.max_launch_speed * (1.20 + meta_skim * 0.5 + cr_spd[clampi(cr_lv, 0, 3)] * 0.35)
+			velocity = velocity.normalized() * minf(spd * boost_mult, cap_spd)
+			spd = velocity.length()
+		if cr_lv > 0:
+			_current_rider_empowered = true
+			if cr_lv >= 3 and _skim_fx_cd <= 0.0:
+				var tree := get_tree()
+				if tree != null:
+					for e_var in tree.get_nodes_in_group("enemies"):
+						if is_instance_valid(e_var) and e_var is Node2D and (e_var as Node2D).global_position.distance_to(global_position) <= 34.0 and e_var.has_method("apply_soak"):
+							e_var.call("apply_soak", 4.0)
+		var grace_w := MetaManager.get_tidal_grace_window() if MetaManager != null and MetaManager.has_method("get_tidal_grace_window") else 0.0
+		if grace_w > 0.0:
+			_tidal_grace_timer = maxf(_tidal_grace_timer, grace_w)
+		if _skim_fx_cd <= 0.0:
+			_skim_fx_cd = 0.065
+			VFXManager.spawn_burst(global_position, Color(0.32, 0.96, 0.94), 3, 75.0, -velocity.normalized(), 55.0)
+
 	# Short launch punch, then smooth controlled friction stopping cleanly after ~1-2 bounces
 	if _cruise_timer > 0.0:
 		_cruise_timer = maxf(0.0, _cruise_timer - delta)
-	elif velocity.length() > 0.0:
-		var spd := velocity.length()
+	elif spd > 0.0:
 		var decay_rate := 285.0 if spd > 220.0 else 255.0
+		if hydro_skimming:
+			decay_rate *= 0.25
 		var new_spd := maxf(0.0, spd - decay_rate * delta)
 		velocity = velocity.normalized() * new_spd if new_spd > 14.0 else Vector2.ZERO
 
@@ -605,6 +673,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _update_timers(delta: float, real_delta: float) -> void:
+	_elapsed_time += delta
+	if _skim_fx_cd > 0.0:
+		_skim_fx_cd = maxf(0.0, _skim_fx_cd - delta)
+	if _tidal_grace_timer > 0.0:
+		_tidal_grace_timer = maxf(0.0, _tidal_grace_timer - real_delta)
+	if _acute_crit_window > 0.0:
+		_acute_crit_window = maxf(0.0, _acute_crit_window - delta)
 	if _recoil_window_timer > 0.0:
 		_recoil_window_timer = maxf(0.0, _recoil_window_timer - delta)
 	if _shot_cd > 0.0:
@@ -762,6 +837,37 @@ func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2)
 
 	var max_tier := RunManager.get_max_charge_tier()
 	charge_tier = mini(charge_tier + 1, max_tier)
+
+	# Zone 2 Sunken Oath rebound stacking + Acute Geometry + Pillar Breaker triggers
+	if RunManager.get_rune_level("sunken_oath") > 0:
+		_oath_stacks = mini(_oath_stacks + 1, 4)
+	var ag_lv := RunManager.get_passive_level("acute_geometry")
+	if ag_lv > 0:
+		var win: Array[float] = [0.0, 0.45, 0.55, 0.65]
+		if (_elapsed_time - _last_bounce_clock) <= win[clampi(ag_lv, 0, 3)]:
+			_acute_crit_window = 1.65
+			if ag_lv >= 3:
+				velocity *= 1.08
+	_last_bounce_clock = _elapsed_time
+
+	if collider != null and collider is Node and ((collider as Node).is_in_group("pillar") or (collider as Node).is_in_group("bumper")):
+		var pb_lv := RunManager.get_passive_level("pillar_breaker")
+		var meta_pb := MetaManager.get_pillar_impact_bonus() if MetaManager != null and MetaManager.has_method("get_pillar_impact_bonus") else 0.0
+		var pb_dmg: Array[float] = [0.0, 0.25, 0.40, 0.60]
+		_pillar_empowered_bonus = maxf(_pillar_empowered_bonus, pb_dmg[clampi(pb_lv, 0, 3)] + meta_pb)
+		if pb_lv > 0:
+			var rad: float = [0.0, 36.0, 40.0, 44.0][clampi(pb_lv, 0, 3)]
+			var col_pos := (collider as Node2D).global_position if collider is Node2D else hit_pos
+			VFXManager.spawn_shockwave_ring(col_pos, rad, Color(0.92, 0.72, 0.34), 0.24, 0.0, false)
+			var tree := get_tree()
+			if tree != null:
+				var tremor_dmg := RunManager.get_ram_damage(hero_data.base_ram_damage, charge_tier) * (0.45 + 0.15 * float(pb_lv))
+				for e_var in tree.get_nodes_in_group("enemies"):
+					if is_instance_valid(e_var) and e_var is Node2D and (e_var as Node2D).global_position.distance_to(col_pos) <= rad:
+						if e_var.has_method("take_hit"):
+							e_var.call("take_hit", tremor_dmg, ((e_var as Node2D).global_position - col_pos).normalized(), "pillar_tremor", true, 90.0, charge_tier, true)
+						if pb_lv >= 3 and e_var.has_method("apply_stun"):
+							e_var.call("apply_stun", 0.5)
 
 	# Record last 2 wall hit positions (used by Seismic Resonance fusion)
 	last_wall_hits.append(hit_pos)
@@ -1032,15 +1138,26 @@ func take_damage(amount: int, source_pos: Vector2 = Vector2.ZERO) -> void:
 	if is_invulnerable():
 		return
 
-	# Blood Shield (Chapel T3+ Perk): cheat death once per run at 1 HP!
-	if hp - amount <= 0 and has_blood_shield:
-		has_blood_shield = false
+	# Tidal Grace (Lotus Tea-House T3/T5): absorb 1 hit briefly while hydro-skimming out of channels
+	if _tidal_grace_timer > 0.0:
+		_tidal_grace_timer = 0.0
+		invuln_timer = 0.45
+		VFXManager.spawn_shockwave_ring(global_position, 44.0, Color(0.32, 0.96, 0.92), 0.22, 0.0, true)
+		VFXManager.spawn_damage_number(global_position + Vector2(0.0, -16.0), "TIDAL GRACE!", Color(0.36, 0.96, 0.94), false)
+		return
+
+	# Blood Shield (Church T4) + Cloister Bell (Tide Shrine T4): stacked fatal saves!
+	if hp - amount <= 0 and (_extra_fatal_saves > 0 or has_blood_shield):
+		if _extra_fatal_saves > 0:
+			_extra_fatal_saves -= 1
+		has_blood_shield = _extra_fatal_saves > 0
 		if RunManager != null and RunManager.has_method("consume_blood_shield"):
 			RunManager.call("consume_blood_shield")
 		hp = 1
 		RunManager.current_hp = hp
 		RunManager.hp_changed.emit(hp, max_hp)
-		invuln_timer = 1.4
+		var iframe_ext := MetaManager.get_dash_iframe_bonus() if MetaManager != null and MetaManager.has_method("get_dash_iframe_bonus") else 0.0
+		invuln_timer = 1.4 + iframe_ext
 		_hit_flash_timer = 0.20
 		if _hit_flash_mat != null:
 			_hit_flash_mat.set_shader_parameter("flash_amount", 1.0)
@@ -1051,14 +1168,15 @@ func take_damage(amount: int, source_pos: Vector2 = Vector2.ZERO) -> void:
 		VFXManager.spawn_burst(global_position, Color(0.95, 0.14, 0.22), 26, 210.0, Vector2.ZERO, 360.0)
 		VFXManager.spawn_burst(global_position, Color(1.0, 0.72, 0.78), 10, 150.0, Vector2.ZERO, 360.0)
 		VFXManager.spawn_shockwave_ring(global_position, 155.0, Color(0.96, 0.18, 0.26), 0.36, 0.0, true)
-		VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "BLOOD SHIELD!", Color(1.0, 0.26, 0.34), true)
+		VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "DIVINE SAVE!", Color(1.0, 0.36, 0.44), true)
 		return
 
 	hp = maxi(0, hp - amount)
 	RunManager.current_hp = hp
 	RunManager.hp_changed.emit(hp, max_hp)
 
-	invuln_timer = IFRAME_DURATION
+	var iframe_bonus := MetaManager.get_dash_iframe_bonus() if MetaManager != null and MetaManager.has_method("get_dash_iframe_bonus") else 0.0
+	invuln_timer = IFRAME_DURATION + iframe_bonus
 	_hit_flash_timer = 0.14
 	if _hit_flash_mat != null:
 		_hit_flash_mat.set_shader_parameter("flash_amount", 1.0)

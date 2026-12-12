@@ -6,7 +6,7 @@ signal settings_changed()
 
 const SAVE_PATH := "user://ricochet_zero_save.json"
 const SETTINGS_PATH := "user://ricochet_zero_settings.json"
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 const TOWN_GRID_COLS := 20
 const TOWN_GRID_ROWS := 20
 const GRID_COLS := 4
@@ -34,6 +34,32 @@ const VALID_BUILDING_IDS: Array[String] = [
 	"market",
 ]
 
+const ZONE_2_BUILDING_IDS: Array[String] = [
+	"reef_mason",
+	"kelp_bakery",
+	"tide_shrine",
+	"diver_tavern",
+	"pearl_alchemist",
+	"dredger_market",
+]
+
+const ALL_BUILDING_IDS: Array[String] = [
+	"forge",
+	"bakery",
+	"church",
+	"tavern",
+	"apothecary",
+	"market",
+	"reef_mason",
+	"kelp_bakery",
+	"tide_shrine",
+	"diver_tavern",
+	"pearl_alchemist",
+	"dredger_market",
+]
+
+const BP_TRANSMUTE_SHARD_COST := 120
+
 const LEGACY_BUILDING_MAP: Dictionary = {
 	"forge": "forge",
 	"spire": "apothecary",
@@ -57,7 +83,10 @@ var screen_shake_enabled: bool = true
 
 # Multi-zone persistent state
 var active_zone_id: String = "zone_1"
+var selected_sector_id: String = "sector_1"
 var unlocked_zones: Array[String] = ["zone_1"]
+var pinned_rare_rune_id: String = ""
+var debug_unlock_zone_2: bool = false
 # Sparse map for active zone: "x,y" -> {"type": String, "tier": int}
 var town_buildings: Dictionary = {}
 # Stored per-zone dictionaries: zone_id -> {"buildings": Dictionary, "completed": bool}
@@ -91,8 +120,13 @@ func _ready() -> void:
 
 func _init_empty_town() -> void:
 	town_buildings.clear()
+	active_zone_id = "zone_1"
+	selected_sector_id = "sector_1"
+	unlocked_zones = ["zone_1"]
+	pinned_rare_rune_id = ""
 	zones_data = {
 		"zone_1": {"buildings": {}, "completed": false},
+		"zone_2": {"buildings": {}, "completed": false},
 	}
 	sanctuary_grid.clear()
 	for _i in range(GRID_SIZE):
@@ -100,10 +134,107 @@ func _init_empty_town() -> void:
 
 
 # ------------------------------------------------------------------------------
-# Building Definitions & Costs (6 Daily-Life Trades)
+# Multi-Zone Town Helpers
 # ------------------------------------------------------------------------------
 
-func get_building_defs() -> Array[Dictionary]:
+func get_zone_display_name(zone_id: String = active_zone_id) -> String:
+	return "Yunshui Cloister" if zone_id == "zone_2" else "Ironhaven"
+
+
+func get_valid_building_ids(zone_id: String = active_zone_id) -> Array[String]:
+	if zone_id == "zone_2":
+		return ZONE_2_BUILDING_IDS
+	return VALID_BUILDING_IDS
+
+
+func get_zone_t3_count(zone_id: String) -> int:
+	var count: int = 0
+	for btype in get_valid_building_ids(zone_id):
+		if get_building_max_tier_in_zone(btype, zone_id) >= 3:
+			count += 1
+	return count
+
+
+func can_unlock_zone_2() -> bool:
+	return best_wave >= 10 and get_zone_t3_count("zone_1") >= 3
+
+
+func is_zone_2_unlocked() -> bool:
+	return debug_unlock_zone_2 or unlocked_zones.has("zone_2") or can_unlock_zone_2()
+
+
+func _refresh_zone_unlocks() -> void:
+	if (can_unlock_zone_2() or debug_unlock_zone_2) and not unlocked_zones.has("zone_2"):
+		unlocked_zones.append("zone_2")
+
+
+func switch_zone(zone_id: String) -> bool:
+	if zone_id != "zone_1" and zone_id != "zone_2":
+		return false
+	if zone_id == "zone_2" and not is_zone_2_unlocked():
+		return false
+	_sync_active_zone_to_dict()
+	if zone_id != active_zone_id:
+		active_zone_id = zone_id
+		town_buildings.clear()
+		var raw_entry: Variant = zones_data.get(active_zone_id, {})
+		if typeof(raw_entry) == TYPE_DICTIONARY:
+			var raw_bldgs: Variant = (raw_entry as Dictionary).get("buildings", {})
+			if typeof(raw_bldgs) == TYPE_DICTIONARY:
+				for k in (raw_bldgs as Dictionary).keys():
+					var cell := parse_tile_key(str(k))
+					var val: Variant = (raw_bldgs as Dictionary)[k]
+					if is_valid_tile(cell) and typeof(val) == TYPE_DICTIONARY:
+						var btype := str((val as Dictionary).get("type", ""))
+						var tier := clampi(int((val as Dictionary).get("tier", 0)), 0, MAX_BUILDING_TIER)
+						if get_valid_building_ids(active_zone_id).has(btype) and tier >= 1:
+							town_buildings[tile_key(cell)] = {"type": btype, "tier": tier}
+	save_data()
+	sanctuary_changed.emit()
+	return true
+
+
+func set_selected_sector(sector_id: String) -> void:
+	if sector_id == "sector_2" and is_zone_2_unlocked():
+		selected_sector_id = "sector_2"
+	else:
+		selected_sector_id = "sector_1"
+	save_data()
+
+
+func get_selected_sector_id() -> String:
+	if selected_sector_id == "sector_2" and is_zone_2_unlocked():
+		return "sector_2"
+	return "sector_1"
+
+
+func toggle_debug_zone_2() -> bool:
+	debug_unlock_zone_2 = not debug_unlock_zone_2
+	if debug_unlock_zone_2:
+		_refresh_zone_unlocks()
+		selected_sector_id = "sector_2"
+		switch_zone("zone_2")
+	else:
+		selected_sector_id = "sector_1"
+		switch_zone("zone_1")
+	return debug_unlock_zone_2
+
+
+func _sync_active_zone_to_dict() -> void:
+	zones_data[active_zone_id] = {
+		"buildings": town_buildings.duplicate(true),
+		"completed": is_zone_complete(active_zone_id),
+	}
+
+
+# ------------------------------------------------------------------------------
+# Building Definitions & Costs (6 Zone 1 Trades + 6 Zone 2 Cloister Trades)
+# ------------------------------------------------------------------------------
+
+func get_building_defs(zone_id: String = "") -> Array[Dictionary]:
+	var target_zone: String = active_zone_id if zone_id == "" else zone_id
+	if target_zone == "zone_2":
+		return _get_zone_2_building_defs()
 	return [
 		{
 			"id": "forge",
@@ -222,10 +353,133 @@ func get_building_defs() -> Array[Dictionary]:
 	]
 
 
-func get_building_def(btype: String) -> Dictionary:
-	for def in get_building_defs():
+func _get_zone_2_building_defs() -> Array[Dictionary]:
+	return [
+		{
+			"id": "reef_mason",
+			"name": "Stonecarver Kiln",
+			"short_name": "KILN",
+			"tier_names": [
+				"Mossy Quarry",
+				"Carved Stone Yard",
+				"Pagoda Kiln",
+				"Jade-Tile Workshop",
+				"Imperial Dragon Kiln",
+			],
+			"short_role": "Bank Crit, Posture & Wall Slam",
+			"color": Color(0.84, 0.72, 0.42),
+			"base_cost": 95,
+			"cost_step": 24,
+			"summary": "Carves temple jade seals to boost Bank Crits, wall slams, and Boss Posture breaks.",
+			"highlight": "+10% Slam & +8% Posture / pwr",
+			"milestone_desc": "Scales Bank-Crit Base (+4%/pwr), Wall-Slam DMG (+10%/pwr) & Boss Posture break (+8%/pwr).",
+		},
+		{
+			"id": "kelp_bakery",
+			"name": "Lotus Tea-House",
+			"short_name": "TEAHOUSE",
+			"tier_names": [
+				"Bamboo Tea Stall",
+				"Steaming Pavilion",
+				"Moon-Bridge Kitchen",
+				"Imperial Jade Teahouse",
+				"Nine-Petal Celestial Hall",
+			],
+			"short_role": "Max HP, Tidal Grace & Meals",
+			"color": Color(0.96, 0.62, 0.46),
+			"base_cost": 95,
+			"cost_step": 24,
+			"summary": "Stacks extra Max HP, widens Tidal Grace windows, and upgrades Boss Meals.",
+			"highlight": "T2/T4 Boss Meal • +Max HP",
+			"milestone_desc": "Stacks Starting Max HP (+1/+2/+3) & Boss Meals. T3/T5 add Tidal Grace protection.",
+		},
+		{
+			"id": "tide_shrine",
+			"name": "Belltower Shrine",
+			"short_name": "SHRINE",
+			"tier_names": [
+				"Water-Bowl Altar",
+				"Incense Bell Pavilion",
+				"Tidal Drum Tower",
+				"Jade Guanyin Shrine",
+				"Grand Heavenly Belltower",
+			],
+			"short_role": "Dash I-Frames, Graze & Save",
+			"color": Color(0.32, 0.88, 0.86),
+			"base_cost": 105,
+			"cost_step": 26,
+			"summary": "Extends dash invulnerability, empowers bullet grazing, and grants a Cloister Revival Bell.",
+			"highlight": "T2/T4 +iFrames • T4 Cloister Bell",
+			"milestone_desc": "T2: +0.05s Dash iFrames • T3: +25% Focus Graze • T4: Cloister Revival Bell & +0.10s iFrames.",
+		},
+		{
+			"id": "diver_tavern",
+			"name": "Riverbank Inn",
+			"short_name": "RIVER INN",
+			"tier_names": [
+				"Bamboo Raft Pier",
+				"Lantern Tea-Boat",
+				"Canal Courtyard Inn",
+				"Crimson Eaves Pavilion",
+				"Cloud-Water Grand Inn",
+			],
+			"short_role": "Hydro-Skim, Pillar Hit & Focus",
+			"color": Color(0.38, 0.84, 0.62),
+			"base_cost": 105,
+			"cost_step": 26,
+			"summary": "Amplifies Hydro-Skim canal momentum, Pillar rebound impact, and Focus duration.",
+			"highlight": "+6% Skim & +8% Pillar / pwr",
+			"milestone_desc": "Scales Hydro-Skim speed (+6%/pwr), Pillar-Bounce DMG (+8%/pwr) & Ram (+5%/pwr). T4: +0.25s Focus.",
+		},
+		{
+			"id": "pearl_alchemist",
+			"name": "Jade Apothecary",
+			"short_name": "JADE ALCH",
+			"tier_names": [
+				"Lotus Mortar Cart",
+				"Herbal Medicine Hall",
+				"Celadon Pill Kiln",
+				"Cinnabar Alchemy Tower",
+				"Immortal Elixir Pagoda",
+			],
+			"short_role": "Rare Pity, Evo & Statuses",
+			"color": Color(0.68, 0.54, 1.0),
+			"base_cost": 115,
+			"cost_step": 28,
+			"summary": "Boosts Rare Rune odds, triggers Rare Draft Pity, increases Evo Pair rates, and unlocks Apex/Statuses.",
+			"highlight": "T2 Rare Pity • +Evo Pair • T4 Apex",
+			"milestone_desc": "Stacks Rare Rune odds (+8%/pwr), Evo Pair (+5%/pwr), Status (+5%/pwr). T2: Rare Draft Pity • T4: Apex Unlocks.",
+		},
+		{
+			"id": "dredger_market",
+			"name": "Canal Silk Market",
+			"short_name": "CANAL MKT",
+			"tier_names": [
+				"Sampan Peddler",
+				"Silk Lantern Stall",
+				"Jade Harbor Guild",
+				"Golden Junk Wharf",
+				"Dragon-Gate Exchange",
+			],
+			"short_role": "Rare Pin, BP Transmute & Loot",
+			"color": Color(1.0, 0.80, 0.30),
+			"base_cost": 110,
+			"cost_step": 26,
+			"summary": "Unlocks Rare Rune Pinning, Shard-to-Blueprint transmutation, extra Draft utility, and loot greed.",
+			"highlight": "T2 Rare Pin • T3 BP Transmute",
+			"milestone_desc": "T1: +1 Reroll • T2: Rare Rune Pin & +1 Banish • T3: BP Transmute (120 SHD->1 BP) & +4% Elite BP.",
+		},
+	]
+
+
+func get_building_def(btype: String, zone_id: String = "") -> Dictionary:
+	for def in get_building_defs(zone_id):
 		if str(def.get("id", "")) == btype:
 			return def
+	for zid in ["zone_1", "zone_2"]:
+		for def in get_building_defs(zid):
+			if str(def.get("id", "")) == btype:
+				return def
 	return {}
 
 
@@ -342,9 +596,10 @@ func find_nearest_empty_tile(near: Vector2i = Vector2i(10, 10)) -> Vector2i:
 	return best
 
 
-func get_building_max_tier(btype: String) -> int:
+func get_building_max_tier_in_zone(btype: String, zone_id: String) -> int:
 	var max_t: int = 0
-	for entry in town_buildings.values():
+	var source: Dictionary = town_buildings if zone_id == active_zone_id else (zones_data.get(zone_id, {}) as Dictionary).get("buildings", {})
+	for entry in source.values():
 		if typeof(entry) == TYPE_DICTIONARY:
 			var cell: Dictionary = entry
 			if str(cell.get("type", "")) == btype:
@@ -352,6 +607,23 @@ func get_building_max_tier(btype: String) -> int:
 				if t > max_t:
 					max_t = t
 	return max_t
+
+
+func get_global_building_max_tier(btype: String) -> int:
+	if VALID_BUILDING_IDS.has(btype):
+		return get_building_max_tier_in_zone(btype, "zone_1")
+	if ZONE_2_BUILDING_IDS.has(btype):
+		return get_building_max_tier_in_zone(btype, "zone_2")
+	return maxi(get_building_max_tier_in_zone(btype, "zone_1"), get_building_max_tier_in_zone(btype, "zone_2"))
+
+
+func get_global_building_effective_power(btype: String) -> float:
+	var max_t: int = clampi(get_global_building_max_tier(btype), 0, MAX_BUILDING_TIER)
+	return TIER_POWER[max_t]
+
+
+func get_building_max_tier(btype: String) -> int:
+	return get_global_building_max_tier(btype) if ALL_BUILDING_IDS.has(btype) else 0
 
 
 func get_building_effective_power(btype: String) -> float:
@@ -395,28 +667,37 @@ func get_town_liveliness_score() -> int:
 
 
 func get_town_prosperity_bonus() -> float:
-	## Extra buildings add capped Town Prosperity (max +25% Loot/XP) & liveliness without breaking combat.
+	## Extra buildings across unlocked towns add capped Town Prosperity (max +20% Loot/XP).
+	var score_total := get_town_liveliness_score()
 	var count := get_town_building_count()
+	var other_zone := "zone_2" if active_zone_id == "zone_1" else "zone_1"
+	var other_bldgs: Dictionary = (zones_data.get(other_zone, {}) as Dictionary).get("buildings", {})
+	for entry in other_bldgs.values():
+		if typeof(entry) == TYPE_DICTIONARY:
+			var t: int = clampi(int((entry as Dictionary).get("tier", 1)), 1, MAX_BUILDING_TIER)
+			count += 1
+			score_total += 1 + t
 	if count <= 0:
 		return 0.0
-	var raw := float(maxi(0, count - 1)) * 0.02 + float(get_town_liveliness_score()) * 0.004
+	var raw := float(maxi(0, count - 1)) * 0.02 + float(score_total) * 0.004
 	return minf(MAX_TOWN_PROSPERITY_BONUS, raw)
 
 
-func get_completed_t5_count() -> int:
+func get_completed_t5_count(zone_id: String = active_zone_id) -> int:
 	var done: int = 0
-	for btype in VALID_BUILDING_IDS:
-		if get_building_max_tier(btype) >= MAX_BUILDING_TIER:
+	for btype in get_valid_building_ids(zone_id):
+		if get_building_max_tier_in_zone(btype, zone_id) >= MAX_BUILDING_TIER:
 			done += 1
 	return done
 
 
-func is_zone_complete() -> bool:
-	return get_completed_t5_count() >= VALID_BUILDING_IDS.size()
+func is_zone_complete(zone_id: String = active_zone_id) -> bool:
+	var valid_ids := get_valid_building_ids(zone_id)
+	return get_completed_t5_count(zone_id) >= valid_ids.size()
 
 
 func can_build_at_tile(btype: String, cell: Vector2i) -> bool:
-	if not VALID_BUILDING_IDS.has(btype):
+	if not get_valid_building_ids(active_zone_id).has(btype):
 		return false
 	if not is_tile_unlocked(cell):
 		return false
@@ -448,7 +729,7 @@ func can_merge_tiles(cell_a: Vector2i, cell_b: Vector2i) -> Dictionary:
 		return {"ok": false, "reason": "empty", "bp_cost": 0, "shard_cost": 0, "next_tier": 0}
 	var type_a: String = str(a.get("type", ""))
 	var type_b: String = str(b.get("type", ""))
-	if type_a != type_b or not VALID_BUILDING_IDS.has(type_a):
+	if type_a != type_b or not get_valid_building_ids(active_zone_id).has(type_a):
 		return {"ok": false, "reason": "mismatch_type", "bp_cost": 0, "shard_cost": 0, "next_tier": 0}
 	var tier_a: int = int(a.get("tier", 0))
 	var tier_b: int = int(b.get("tier", 0))
@@ -492,6 +773,7 @@ func merge_tiles(cell_a: Vector2i, cell_b: Vector2i) -> Dictionary:
 	blueprints -= bp_cost
 	town_buildings.erase(tile_key(cell_a))
 	town_buildings[tile_key(cell_b)] = {"type": btype, "tier": next_tier}
+	_refresh_zone_unlocks()
 	save_data()
 	sanctuary_changed.emit()
 	currencies_changed.emit()
@@ -580,7 +862,7 @@ func can_afford_any_action() -> bool:
 	if has_any_mergeable_pair():
 		return true
 	if get_empty_unlocked_tile_count() > 0:
-		for btype in VALID_BUILDING_IDS:
+		for btype in get_valid_building_ids(active_zone_id):
 			if relic_shards >= get_build_cost(btype):
 				return true
 	return false
@@ -619,27 +901,27 @@ func get_empty_unlocked_plot_count() -> int:
 # ------------------------------------------------------------------------------
 
 func get_damage_bonus() -> float:
-	return get_building_effective_power("forge") * 0.08
+	return get_global_building_effective_power("forge") * 0.08 + get_global_building_effective_power("reef_mason") * 0.03
 
 
 func get_ram_bonus() -> float:
-	return get_building_effective_power("forge") * 0.05 + get_building_effective_power("tavern") * 0.06
+	return get_global_building_effective_power("forge") * 0.05 + get_global_building_effective_power("tavern") * 0.06 + get_global_building_effective_power("diver_tavern") * 0.05
 
 
 func get_crit_chance() -> float:
-	return minf(0.30, get_building_effective_power("forge") * 0.02)
+	return minf(0.35, get_global_building_effective_power("forge") * 0.02 + get_global_building_effective_power("reef_mason") * 0.015)
 
 
 func get_crit_damage_bonus() -> float:
-	return get_building_effective_power("forge") * 0.04
+	return get_global_building_effective_power("forge") * 0.04 + get_global_building_effective_power("reef_mason") * 0.04
 
 
 func get_status_potency_bonus() -> float:
-	return get_building_effective_power("apothecary") * 0.05
+	return get_global_building_effective_power("apothecary") * 0.05 + get_global_building_effective_power("pearl_alchemist") * 0.05
 
 
 func get_max_rune_slots() -> int:
-	return 3 + (1 if get_building_max_tier("apothecary") >= 3 else 0) + (1 if get_building_max_tier("apothecary") >= 5 else 0)
+	return 3 + (1 if get_global_building_max_tier("apothecary") >= 3 else 0) + (1 if get_global_building_max_tier("apothecary") >= 5 else 0)
 
 
 func are_rare_runes_unlocked() -> bool:
@@ -647,39 +929,58 @@ func are_rare_runes_unlocked() -> bool:
 
 
 func get_rare_rune_weight() -> float:
-	var t: int = clampi(get_building_max_tier("apothecary"), 0, MAX_BUILDING_TIER)
-	return RARE_RUNE_WEIGHTS[t]
+	var t: int = clampi(get_global_building_max_tier("apothecary"), 0, MAX_BUILDING_TIER)
+	var base_w: float = RARE_RUNE_WEIGHTS[t]
+	var z2_pwr: float = get_global_building_effective_power("pearl_alchemist")
+	return minf(1.35, base_w + z2_pwr * 0.06)
+
+
+func get_rare_pity_threshold() -> int:
+	var pt := get_global_building_max_tier("pearl_alchemist")
+	if pt >= 4:
+		return 3
+	if pt >= 2:
+		return 4
+	return 0
 
 
 func get_evolution_pair_chance() -> float:
-	var t: int = clampi(get_building_max_tier("apothecary"), 0, MAX_BUILDING_TIER)
-	return EVO_PAIR_CHANCES[t]
+	var t: int = clampi(get_global_building_max_tier("apothecary"), 0, MAX_BUILDING_TIER)
+	var z2_pwr: float = get_global_building_effective_power("pearl_alchemist")
+	return minf(0.85, EVO_PAIR_CHANCES[t] + z2_pwr * 0.025)
 
 
 func are_apex_hybrids_unlocked() -> bool:
-	return get_building_max_tier("apothecary") >= 4
+	return get_global_building_max_tier("apothecary") >= 4 or get_global_building_max_tier("pearl_alchemist") >= 4
 
 
 func get_max_hp_bonus() -> int:
-	var bakery_hp := int(floorf(sqrt(get_building_effective_power("bakery") * 1.4)))
-	var church_hp := (1 if get_building_max_tier("church") >= 3 else 0) + (1 if get_building_max_tier("church") >= 5 else 0)
-	return bakery_hp + church_hp
+	var bakery_hp := int(floorf(sqrt(get_global_building_effective_power("bakery") * 1.4)))
+	var church_hp := (1 if get_global_building_max_tier("church") >= 3 else 0) + (1 if get_global_building_max_tier("church") >= 5 else 0)
+	var kelp_hp := int(floorf(sqrt(get_global_building_effective_power("kelp_bakery") * 1.1)))
+	return bakery_hp + church_hp + kelp_hp
 
 
 func get_boss_heal_bonus() -> int:
-	return (1 if get_building_max_tier("bakery") >= 2 else 0) + (1 if get_building_max_tier("bakery") >= 4 else 0)
+	var b1 := (1 if get_global_building_max_tier("bakery") >= 2 else 0) + (1 if get_global_building_max_tier("bakery") >= 4 else 0)
+	var b2 := (1 if get_global_building_max_tier("kelp_bakery") >= 2 else 0) + (1 if get_global_building_max_tier("kelp_bakery") >= 4 else 0)
+	return b1 + b2
 
 
 func has_blood_shield_perk() -> bool:
-	return get_building_max_tier("church") >= 4
+	return get_global_building_max_tier("church") >= 4 or get_global_building_max_tier("tide_shrine") >= 4
+
+
+func get_extra_fatal_saves() -> int:
+	return (1 if get_global_building_max_tier("church") >= 4 else 0) + (1 if get_global_building_max_tier("tide_shrine") >= 4 else 0)
 
 
 func get_war_hall_mastery_tier() -> int:
-	return get_building_max_tier("tavern")
+	return maxi(get_global_building_max_tier("tavern"), get_global_building_max_tier("diver_tavern"))
 
 
 func get_max_passive_slots() -> int:
-	return 2 + (1 if get_building_max_tier("market") >= 2 else 0) + (1 if get_building_max_tier("market") >= 3 else 0)
+	return 2 + (1 if get_global_building_max_tier("market") >= 2 else 0) + (1 if get_global_building_max_tier("market") >= 3 else 0)
 
 
 func is_codex_unlocked() -> bool:
@@ -687,36 +988,109 @@ func is_codex_unlocked() -> bool:
 
 
 func get_starting_rerolls() -> int:
-	return 1 + (1 if get_building_max_tier("market") >= 1 else 0) + (1 if get_building_max_tier("market") >= 3 else 0)
+	var m1 := (1 if get_global_building_max_tier("market") >= 1 else 0) + (1 if get_global_building_max_tier("market") >= 3 else 0)
+	var m2 := (1 if get_global_building_max_tier("dredger_market") >= 1 else 0) + (1 if get_global_building_max_tier("dredger_market") >= 3 else 0)
+	return 1 + m1 + m2
 
 
 func get_starting_banishes() -> int:
-	return (1 if get_building_max_tier("market") >= 2 else 0) + (1 if get_building_max_tier("market") >= 4 else 0)
+	var m1 := (1 if get_global_building_max_tier("market") >= 2 else 0) + (1 if get_global_building_max_tier("market") >= 4 else 0)
+	var m2 := (1 if get_global_building_max_tier("dredger_market") >= 2 else 0) + (1 if get_global_building_max_tier("dredger_market") >= 4 else 0)
+	return m1 + m2
 
 
 func get_greed_multiplier() -> float:
-	return 1.0 + get_building_effective_power("market") * 0.03 + get_town_prosperity_bonus()
+	return 1.0 + get_global_building_effective_power("market") * 0.03 + get_global_building_effective_power("dredger_market") * 0.03 + get_town_prosperity_bonus()
 
 
 func get_elite_blueprint_chance() -> float:
-	return 0.10 + (0.06 if get_building_max_tier("market") >= 3 else 0.0)
+	return 0.10 + (0.06 if get_global_building_max_tier("market") >= 3 else 0.0) + (0.04 if get_global_building_max_tier("dredger_market") >= 3 else 0.0)
 
 
 func get_focus_bonus() -> float:
-	return 0.30 if get_building_max_tier("tavern") >= 4 else 0.0
+	return (0.30 if get_global_building_max_tier("tavern") >= 4 else 0.0) + (0.25 if get_global_building_max_tier("diver_tavern") >= 4 else 0.0)
 
 
 func get_focus_recharge_bonus() -> float:
-	var t := get_building_max_tier("church")
-	if t >= 4:
-		return 0.28
-	if t >= 2:
-		return 0.15
-	return 0.0
+	var t := get_global_building_max_tier("church")
+	var base := 0.28 if t >= 4 else (0.15 if t >= 2 else 0.0)
+	return base + get_global_building_effective_power("kelp_bakery") * 0.02
 
 
 func get_magnet_bonus() -> float:
-	return get_building_effective_power("bakery") * 2.5
+	return get_global_building_effective_power("bakery") * 2.5 + get_global_building_effective_power("kelp_bakery") * 2.0
+
+
+# Zone 2 Non-Overlapping Cloister Getters
+func get_bank_base_bonus() -> float:
+	return get_global_building_effective_power("reef_mason") * 0.035
+
+
+func get_posture_break_bonus() -> float:
+	return get_global_building_effective_power("reef_mason") * 0.08
+
+
+func get_wall_slam_bonus() -> float:
+	return get_global_building_effective_power("reef_mason") * 0.10
+
+
+func get_tidal_grace_window() -> float:
+	var t := get_global_building_max_tier("kelp_bakery")
+	return 0.16 if t >= 5 else (0.08 if t >= 3 else 0.0)
+
+
+func get_dash_iframe_bonus() -> float:
+	var t := get_global_building_max_tier("tide_shrine")
+	return 0.10 if t >= 4 else (0.05 if t >= 2 else 0.0)
+
+
+func get_focus_graze_bonus() -> float:
+	return 0.25 if get_global_building_max_tier("tide_shrine") >= 3 else 0.0
+
+
+func get_hydro_skim_bonus() -> float:
+	return get_global_building_effective_power("diver_tavern") * 0.06
+
+
+func get_pillar_impact_bonus() -> float:
+	return get_global_building_effective_power("diver_tavern") * 0.08
+
+
+func is_rare_pin_unlocked() -> bool:
+	return get_global_building_max_tier("dredger_market") >= 2
+
+
+func get_pinned_rare_rune_id() -> String:
+	if not is_rare_pin_unlocked():
+		return ""
+	return pinned_rare_rune_id
+
+
+func set_pinned_rare_rune(rune_id: String) -> bool:
+	if not is_rare_pin_unlocked():
+		return false
+	pinned_rare_rune_id = rune_id if pinned_rare_rune_id != rune_id else ""
+	save_data()
+	sanctuary_changed.emit()
+	return true
+
+
+func is_bp_transmute_unlocked() -> bool:
+	return get_global_building_max_tier("dredger_market") >= 3
+
+
+func can_transmute_blueprint() -> bool:
+	return is_bp_transmute_unlocked() and relic_shards >= BP_TRANSMUTE_SHARD_COST
+
+
+func transmute_blueprint() -> bool:
+	if not can_transmute_blueprint():
+		return false
+	relic_shards -= BP_TRANSMUTE_SHARD_COST
+	blueprints += 1
+	save_data()
+	currencies_changed.emit()
+	return true
 
 
 # ------------------------------------------------------------------------------
@@ -751,6 +1125,7 @@ func record_run_result(wave_reached: int) -> void:
 	var unlocked_before: int = get_unlocked_tile_count()
 	if wave_reached > best_wave:
 		best_wave = wave_reached
+	_refresh_zone_unlocks()
 	save_data()
 	if get_unlocked_tile_count() != unlocked_before:
 		sanctuary_changed.emit()
@@ -837,10 +1212,8 @@ func buy_upgrade(upgrade_id: String) -> bool:
 # ------------------------------------------------------------------------------
 
 func save_data() -> void:
-	zones_data[active_zone_id] = {
-		"buildings": town_buildings.duplicate(true),
-		"completed": is_zone_complete(),
-	}
+	_refresh_zone_unlocks()
+	_sync_active_zone_to_dict()
 	var payload := {
 		"save_version": SAVE_VERSION,
 		"relic_shards": relic_shards,
@@ -850,7 +1223,9 @@ func save_data() -> void:
 		"best_wave": best_wave,
 		"total_runs": total_runs,
 		"active_zone_id": active_zone_id,
+		"selected_sector_id": selected_sector_id,
 		"unlocked_zones": unlocked_zones,
+		"pinned_rare_rune_id": pinned_rare_rune_id,
 		"zones_data": zones_data,
 		"upgrades": upgrades,
 	}
@@ -892,8 +1267,10 @@ func load_data() -> void:
 
 	if loaded_version >= 3:
 		active_zone_id = str(data.get("active_zone_id", "zone_1"))
-		if active_zone_id.is_empty():
+		if active_zone_id != "zone_1" and active_zone_id != "zone_2":
 			active_zone_id = "zone_1"
+		selected_sector_id = str(data.get("selected_sector_id", "sector_1"))
+		pinned_rare_rune_id = str(data.get("pinned_rare_rune_id", ""))
 		var raw_uz: Variant = data.get("unlocked_zones", ["zone_1"])
 		if typeof(raw_uz) == TYPE_ARRAY:
 			unlocked_zones.clear()
@@ -905,7 +1282,10 @@ func load_data() -> void:
 		var raw_zd: Variant = data.get("zones_data", {})
 		if typeof(raw_zd) == TYPE_DICTIONARY:
 			zones_data = (raw_zd as Dictionary).duplicate(true)
+		if not zones_data.has("zone_2"):
+			zones_data["zone_2"] = {"buildings": {}, "completed": false}
 		var active_entry: Variant = zones_data.get(active_zone_id, {})
+		var valid_for_active := get_valid_building_ids(active_zone_id)
 		if typeof(active_entry) == TYPE_DICTIONARY:
 			var raw_bldgs: Variant = (active_entry as Dictionary).get("buildings", {})
 			if typeof(raw_bldgs) == TYPE_DICTIONARY:
@@ -915,10 +1295,11 @@ func load_data() -> void:
 						continue
 					var val: Variant = (raw_bldgs as Dictionary)[k]
 					if typeof(val) == TYPE_DICTIONARY:
-						var btype := _normalize_building_id(str((val as Dictionary).get("type", "")))
+						var btype := _normalize_building_id(str((val as Dictionary).get("type", "")), active_zone_id)
 						var tier := clampi(int((val as Dictionary).get("tier", 0)), 0, MAX_BUILDING_TIER)
-						if VALID_BUILDING_IDS.has(btype) and tier >= 1:
+						if valid_for_active.has(btype) and tier >= 1:
 							town_buildings[tile_key(cell)] = {"type": btype, "tier": tier}
+		_refresh_zone_unlocks()
 	elif loaded_version == 2:
 		# Migrate 4x4 sanctuary_grid into center of 20x20 grid (x: 8..11, y: 8..11) and remap old IDs
 		var raw_grid: Variant = data.get("sanctuary_grid", [])
@@ -938,8 +1319,8 @@ func load_data() -> void:
 		save_data()
 
 
-func _normalize_building_id(raw_id: String) -> String:
-	if VALID_BUILDING_IDS.has(raw_id):
+func _normalize_building_id(raw_id: String, zone_id: String = "zone_1") -> String:
+	if ALL_BUILDING_IDS.has(raw_id):
 		return raw_id
 	if LEGACY_BUILDING_MAP.has(raw_id):
 		return str(LEGACY_BUILDING_MAP[raw_id])

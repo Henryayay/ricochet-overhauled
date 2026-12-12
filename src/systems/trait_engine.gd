@@ -55,6 +55,7 @@ var _hemopyre_cd: Dictionary = {}
 var _frost_shatter_cd: Dictionary = {}
 var _crush_cd: Dictionary = {}
 var _reaper_bolt_hits: Dictionary = {}
+var _wall_bounce_sonar_count: int = 0
 
 # Delayed Torin Phantom Echo flak aftershocks
 var _pending_aftershocks: Array[Dictionary] = []
@@ -121,6 +122,7 @@ func reset() -> void:
 	_frost_shatter_cd.clear()
 	_crush_cd.clear()
 	_reaper_bolt_hits.clear()
+	_wall_bounce_sonar_count = 0
 
 	_pending_aftershocks.clear()
 	_lightning_arcs.clear()
@@ -237,6 +239,22 @@ func _is_enemy_marked(enemy_var: Variant) -> bool:
 	if enemy_var.has_method("is_marked"):
 		return bool(enemy_var.call("is_marked"))
 	return "mark_stacks" in enemy_var and int(enemy_var.get("mark_stacks")) > 0
+
+
+func _is_enemy_soaked(enemy_var: Variant) -> bool:
+	if not is_instance_valid(enemy_var):
+		return false
+	if enemy_var.has_method("is_soaked"):
+		return bool(enemy_var.call("is_soaked"))
+	return "soak_timer" in enemy_var and float(enemy_var.get("soak_timer")) > 0.0
+
+
+func _is_enemy_calcified(enemy_var: Variant) -> bool:
+	if not is_instance_valid(enemy_var):
+		return false
+	if enemy_var.has_method("is_calcified"):
+		return bool(enemy_var.call("is_calcified"))
+	return "calcify_timer" in enemy_var and float(enemy_var.get("calcify_timer")) > 0.0
 
 
 # ------------------------------------------------------------------------------
@@ -403,6 +421,50 @@ func _apply_on_hit_runes_and_evolutions(
 	if exec_lv > 0 and enemy.has_method("apply_mark"):
 		enemy.call("apply_mark", 1, 6.0)
 
+	# 4b. Zone 2 Tidal Crest: Soak + compact 34px Wave Splash
+	var tidal_lv := _rune_level("tidal_crest")
+	if tidal_lv > 0 and _is_enemy_alive(enemy):
+		if enemy.has_method("apply_soak"):
+			enemy.call("apply_soak", 4.5)
+		_trigger_tidal_splash(enemy, dir, charge_tier, tidal_lv)
+
+	# 4c. Zone 2 Sandstone Seal: Calcify + knockback slam nudge
+	var seal_lv := _rune_level("sandstone_seal")
+	if seal_lv > 0 and _is_enemy_alive(enemy):
+		var calc_slow: float = [0.0, 0.20, 0.28, 0.35][clampi(seal_lv, 1, 3)]
+		if enemy.has_method("apply_calcify"):
+			enemy.call("apply_calcify", 4.0, calc_slow)
+		if enemy.has_method("apply_pull") and not _is_enemy_boss(enemy):
+			enemy.call("apply_pull", enemy.global_position + dir * 28.0, 45.0 + 15.0 * float(seal_lv))
+
+	# 4d. Zone 2 Maelstrom Core (Rare): compact 42-50px whirlpool (54px fused Abyssal Whirlpool)
+	var mael_lv := _rune_level("maelstrom_core")
+	if mael_lv > 0 and _is_enemy_alive(enemy) and charge_tier >= 1:
+		_trigger_maelstrom_whirlpool(enemy.global_position, dir, charge_tier, mael_lv)
+
+	# 4e. Zone 2 Shatterglass Tide (Rare): Soaked or Brittle targets fire 2-3 aimed rebound crystal splinters
+	var glass_lv := _rune_level("shatterglass_tide")
+	if glass_lv > 0 and _is_enemy_alive(enemy) and (_is_enemy_soaked(enemy) or _is_enemy_chilled(enemy)):
+		var gid := enemy.get_instance_id()
+		if not _frost_shatter_cd.has(gid):
+			_frost_shatter_cd[gid] = 0.45
+			var s_count: int = 2 if glass_lv == 1 else 3
+			var s_angles: Array = [-0.22, 0.22] if s_count == 2 else [-0.24, 0.0, 0.24]
+			var s_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * [0.0, 0.32, 0.38, 0.45][glass_lv], maxi(charge_tier, 1))
+			for ang in s_angles:
+				var sdir := (-dir).rotated(float(ang)).normalized()
+				_spawn_spark_bolt(enemy.global_position + sdir * 8.0, sdir, s_dmg, null, glass_lv >= 3, Color(0.60, 0.94, 1.0), false, 1)
+
+	# 4f. Zone 2 Apex Hybrid: Tempest Refraction (+25 / -25 deg aimed crystal rays off Chilled/Calcified targets)
+	if _is_enemy_alive(enemy) and _has_fusion("tempest_refraction") and (_is_enemy_chilled(enemy) or _is_enemy_calcified(enemy)):
+		var rid := enemy.get_instance_id()
+		if not _crush_cd.has(rid):
+			_crush_cd[rid] = 0.45
+			var r_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.58, maxi(charge_tier, 2))
+			for ang in [-0.436, 0.436]:
+				var rdir := dir.rotated(float(ang)).normalized()
+				_spawn_spark_bolt(enemy.global_position + rdir * 8.0, rdir, r_dmg, null, true, Color(0.68, 0.98, 1.0), false, 1)
+
 	# 5. Tier-1 Evolution: Frost Shatter (rime_shard + ember_brand) -> Permafrost Fracture
 	if _is_enemy_alive(enemy) and _has_fusion("frost_shatter"):
 		var thermal_pair := (was_chilled and ember_lv > 0) or (was_burning and rime_lv > 0) or (_is_enemy_chilled(enemy) and _is_enemy_burning(enemy))
@@ -452,6 +514,14 @@ func _on_wall_bounced(hit_pos: Vector2, normal: Vector2, charge_tier: int, _was_
 				refl_dir = pvel.normalized()
 		_fire_tempest_storm_lances(hit_pos, refl_dir, charge_tier)
 
+	# Zone 2 Active Rune (Rare): Abyssal Resonance -> every 3rd (Lv1) or 2nd (Lv2+) bounce emits 46-52px sonar ring
+	var res_lv := _rune_level("abyssal_resonance")
+	if res_lv > 0:
+		_wall_bounce_sonar_count += 1
+		var req := 3 if res_lv == 1 else 2
+		if _wall_bounce_sonar_count % req == 0:
+			_trigger_abyssal_sonar(hit_pos, charge_tier, res_lv)
+
 
 func _on_brake_fired(origin: Vector2, aim_dir: Vector2, charge_tier: int, hero_id: String) -> void:
 	if not RunManager.is_run_active:
@@ -484,6 +554,21 @@ func _on_brake_fired(origin: Vector2, aim_dir: Vector2, charge_tier: int, hero_i
 		# Tier-1 Evolution: Astral Lance -> crackling 1.4s Astral Rail Line across the path!
 		if _has_fusion("astral_lance"):
 			_spawn_astral_rail_line(origin, dir, charge_tier, is_vael)
+
+	# Zone 2 Tier-1 Evolution: Prismatic Undertow -> 3 aimed crystal rebound bolts along shot vector
+	if _has_fusion("prismatic_undertow"):
+		var pdmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.42, maxi(charge_tier, 1))
+		for ang in [-0.22, 0.0, 0.22]:
+			var pdir := dir.rotated(float(ang)).normalized()
+			_spawn_spark_bolt(origin + pdir * 10.0, pdir, pdmg, null, false, Color(0.72, 0.88, 1.0), false, 1)
+
+	# Zone 2 Tier-2 Apex Hybrid: Sovereign of the Deep -> twin piercing Jade Trident rays at Charge T3+
+	if _has_fusion("sovereign_of_the_deep") and charge_tier >= 3:
+		var tdmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.72, charge_tier)
+		for ang in [-0.14, 0.14]:
+			var tdir := dir.rotated(float(ang)).normalized()
+			_spawn_spark_bolt(origin + tdir * 12.0, tdir, tdmg, null, true, Color(0.96, 0.86, 0.36), false, 2)
+		_add_blood_surge_charge(1.5)
 
 	# 3. Tier-2 Apex Hybrid: Eclipse Singularity -> single crisp 1.8s dark-gold Eclipse Core!
 	if _has_fusion("eclipse_singularity"):
@@ -537,8 +622,10 @@ func _on_bullet_grazed(bullet_pos: Vector2) -> void:
 	if tempo_lv <= 0:
 		return
 
-	# Restore 0.25 + 0.10*lv Focus energy
+	# Restore 0.25 + 0.10*lv Focus energy (+ Zone 2 Belltower Shrine graze bonus)
 	var focus_refill := 0.25 + 0.10 * float(tempo_lv)
+	if MetaManager != null and MetaManager.has_method("get_focus_graze_bonus"):
+		focus_refill += float(MetaManager.call("get_focus_graze_bonus"))
 	if player.has_method("add_focus_energy"):
 		player.call("add_focus_energy", focus_refill)
 
@@ -592,7 +679,7 @@ func _handle_enemy_killed(enemy_var: Variant, was_bleeding: bool, was_crit: bool
 func _add_blood_surge_charge(amount: float) -> void:
 	if amount <= 0.0:
 		return
-	if _rune_level("vampiric_rune") <= 0 and not _has_fusion("reaper_oath"):
+	if _rune_level("vampiric_rune") <= 0 and not _has_fusion("reaper_oath") and not _has_fusion("sirens_chalice") and not _has_fusion("sovereign_of_the_deep"):
 		return
 	_vamp_blood_charge += amount
 	while _vamp_blood_charge >= BLOOD_SURGE_COST:
@@ -632,6 +719,7 @@ func _fire_chain_lightning(
 
 	var base_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * (0.24 + 0.08 * float(storm_lv)), maxi(charge_tier, 1))
 	var has_glacial := _has_fusion("glacial_storm")
+	var has_monsoon := _has_fusion("monsoon_arc")
 	var cur_pos := start_pos
 	var range_sq := jump_range * jump_range
 
@@ -643,24 +731,32 @@ func _fire_chain_lightning(
 		var target_pos := target.global_position
 		var was_bleeding := _is_enemy_bleeding(target)
 		var was_chilled := _is_enemy_chilled(target)
+		var was_soaked := _is_enemy_soaked(target)
 
 		var arc_dmg := base_dmg
 		var arc_color := Color(0.45, 0.94, 1.0)
 		var is_glacial_crit := has_glacial and was_chilled
+		var is_monsoon_crit := has_monsoon and was_soaked
 		if is_glacial_crit:
 			arc_dmg *= 1.65
 			arc_color = Color(0.75, 0.98, 1.0)
+		if is_monsoon_crit:
+			arc_dmg *= 1.65
+			arc_color = Color(0.24, 0.98, 0.92)
 
 		var hdir := (target_pos - cur_pos).normalized()
 		if hdir.length_squared() < 0.001:
 			hdir = Vector2.UP
 		var res := {}
 		if target.has_method("take_hit"):
-			res = target.call("take_hit", arc_dmg, hdir, "lightning", storm_lv >= 3 or is_glacial_crit, 45.0, charge_tier)
+			res = target.call("take_hit", arc_dmg, hdir, "lightning", storm_lv >= 3 or is_glacial_crit or is_monsoon_crit, 45.0, charge_tier)
 
-		_add_lightning_arc(cur_pos, target_pos, arc_color, 0.18, 2.6 if is_glacial_crit else 2.0)
+		_add_lightning_arc(cur_pos, target_pos, arc_color, 0.18, 2.6 if (is_glacial_crit or is_monsoon_crit) else 2.0)
 
-		if is_glacial_crit:
+		if is_monsoon_crit:
+			VFXManager.spawn_burst(target_pos, Color(0.24, 0.98, 0.92), 10, 165.0, Vector2.ZERO, 360.0)
+			VFXManager.spawn_damage_number(target_pos + Vector2(0.0, -20.0), "MONSOON ARC!", Color(0.28, 1.0, 0.94), true)
+		elif is_glacial_crit:
 			VFXManager.spawn_burst(target_pos, Color(0.55, 0.96, 1.0), 10, 165.0, Vector2.ZERO, 360.0)
 			VFXManager.spawn_burst(target_pos, Color(1.0, 0.90, 0.36), 6, 145.0, Vector2.ZERO, 360.0)
 			VFXManager.spawn_damage_number(target_pos + Vector2(0.0, -20.0), "GLACIAL ARC!", Color(0.65, 0.98, 1.0), true)
@@ -1100,6 +1196,110 @@ func _implode_eclipse_core(pos: Vector2, tier: int) -> void:
 	VFXManager.spawn_damage_number(pos + Vector2(0.0, -20.0), "ECLIPSE!", Color(1.0, 0.80, 0.28), true)
 	_add_transient_ring(pos, ECLIPSE_IMPLODE_RADIUS, Color(1.0, 0.76, 0.24, 0.95), 0.28, false)
 	_add_transient_ring(pos, 64.0, Color(0.92, 0.22, 0.36, 0.85), 0.20, true)
+
+
+func _trigger_tidal_splash(center_enemy: Node2D, dir: Vector2, charge_tier: int, tidal_lv: int) -> void:
+	var cid := center_enemy.get_instance_id()
+	var key := "tidal_%d" % cid
+	if _crush_cd.has(key):
+		return
+	_crush_cd[key] = 0.28
+	var pos := center_enemy.global_position
+	var splash_rad := 34.0
+	var dmg_ratio: float = [0.0, 0.25, 0.35, 0.45][clampi(tidal_lv, 1, 3)]
+	var splash_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * dmg_ratio, maxi(charge_tier, 1))
+	var kb: float = 130.0 if tidal_lv >= 3 else (95.0 if tidal_lv == 2 else 65.0)
+	_add_transient_ring(pos, splash_rad, Color(0.24, 0.88, 0.98, 0.86), 0.20, false)
+	VFXManager.spawn_burst(pos, Color(0.32, 0.92, 1.0), 6, 125.0, dir, 140.0)
+	var tree := get_tree()
+	if tree == null:
+		return
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not _is_enemy_alive(e_var) or e_var == center_enemy:
+			continue
+		var other := e_var as Node2D
+		if other.global_position.distance_to(pos) <= splash_rad:
+			if other.has_method("apply_soak"):
+				other.call("apply_soak", 4.0)
+			var hdir := (other.global_position - pos).normalized()
+			if hdir.length_squared() < 0.001:
+				hdir = dir
+			if other.has_method("take_hit"):
+				var res: Dictionary = other.call("take_hit", splash_dmg, hdir, "tide", false, kb, charge_tier, charge_tier >= 2)
+				if bool(res.get("killed", false)):
+					_handle_enemy_killed(other, _is_enemy_bleeding(other), bool(res.get("crit", false)))
+
+
+func _trigger_maelstrom_whirlpool(center: Vector2, shot_dir: Vector2, charge_tier: int, mael_lv: int) -> void:
+	var key := "mael_%d_%d" % [int(center.x / 28.0), int(center.y / 28.0)]
+	if _void_tether_cd.has(key):
+		return
+	_void_tether_cd[key] = 0.22
+	var has_abys_pool := _has_fusion("abyssal_whirlpool")
+	var rad: float = 54.0 if has_abys_pool else [0.0, 42.0, 46.0, 50.0][clampi(mael_lv, 1, 3)]
+	var pull_force: float = 48.0 if has_abys_pool else 32.0 + 8.0 * float(mael_lv)
+	_add_transient_ring(center, rad, Color(0.22, 0.90, 0.88, 0.88), 0.26, true)
+	var tree := get_tree()
+	if tree == null:
+		return
+	var tick_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * (0.28 + 0.08 * float(mael_lv)), maxi(charge_tier, 1))
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not _is_enemy_alive(e_var):
+			continue
+		var enemy := e_var as Node2D
+		if enemy.global_position.distance_to(center) <= rad:
+			if not _is_enemy_boss(enemy) and enemy.has_method("apply_pull"):
+				enemy.call("apply_pull", center, pull_force)
+			if mael_lv >= 2 and enemy.has_method("take_hit"):
+				var res: Dictionary = enemy.call("take_hit", tick_dmg, (center - enemy.global_position).normalized(), "whirlpool", false, 20.0, charge_tier, true)
+				if bool(res.get("killed", false)):
+					_handle_enemy_killed(enemy, _is_enemy_bleeding(enemy), bool(res.get("crit", false)))
+
+	# Leviathan Maelstrom Apex: fire aimed Monsoon lance along shot_dir through Soaked targets
+	if _has_fusion("leviathan_maelstrom"):
+		var seg_end := center + shot_dir * 260.0
+		_add_lightning_arc(center, seg_end, Color(0.24, 0.96, 0.92), 0.22, 2.8)
+		var lance_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.78, maxi(charge_tier, 2))
+		for e_var in tree.get_nodes_in_group("enemies"):
+			if not _is_enemy_alive(e_var):
+				continue
+			var enemy := e_var as Node2D
+			var closest := Geometry2D.get_closest_point_to_segment(enemy.global_position, center, seg_end)
+			if closest.distance_to(enemy.global_position) <= 14.0 and enemy.has_method("take_hit"):
+				var res: Dictionary = enemy.call("take_hit", lance_dmg, shot_dir, "monsoon", true, 55.0, charge_tier, true)
+				if bool(res.get("killed", false)):
+					_handle_enemy_killed(enemy, _is_enemy_bleeding(enemy), bool(res.get("crit", false)))
+
+
+func _trigger_abyssal_sonar(center: Vector2, charge_tier: int, res_lv: int) -> void:
+	var rad: float = [0.0, 46.0, 48.0, 52.0][clampi(res_lv, 1, 3)]
+	var dmg_mult: float = [0.0, 0.30, 0.38, 0.48][clampi(res_lv, 1, 3)]
+	var sonar_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * dmg_mult, maxi(charge_tier, 1))
+	_add_transient_ring(center, rad, Color(0.38, 0.72, 1.0, 0.92), 0.25, false)
+	var tree := get_tree()
+	if tree == null:
+		return
+	for b in tree.get_nodes_in_group("enemy_projectiles"):
+		if is_instance_valid(b) and b is Node2D and (b as Node2D).global_position.distance_to(center) <= rad:
+			if b.has_method("destroy_bullet"):
+				b.call("destroy_bullet", true)
+			else:
+				b.queue_free()
+	var has_chalice := _has_fusion("sirens_chalice")
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not _is_enemy_alive(e_var):
+			continue
+		var enemy := e_var as Node2D
+		if enemy.global_position.distance_to(center) <= rad:
+			var soaked := _is_enemy_soaked(enemy)
+			var bleeding := _is_enemy_bleeding(enemy)
+			var d := sonar_dmg * (1.8 if soaked else 1.0)
+			if enemy.has_method("take_hit"):
+				var res: Dictionary = enemy.call("take_hit", d, (enemy.global_position - center).normalized(), "sonar", false, 60.0, charge_tier, true)
+				if bool(res.get("killed", false)):
+					_handle_enemy_killed(enemy, bleeding, bool(res.get("crit", false)))
+			if has_chalice and (soaked or bleeding):
+				_add_blood_surge_charge(1.8)
 
 
 func _fire_tempest_storm_lances(origin: Vector2, reflected_dir: Vector2, charge_tier: int) -> void:

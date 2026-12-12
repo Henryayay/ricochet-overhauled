@@ -119,6 +119,8 @@ func play_bounce(charge_tier: int = 1) -> void:
 	var idx := clampi(charge_tier - 1, 0, PENTATONIC_PITCHES.size() - 1)
 	var pitch: float = PENTATONIC_PITCHES[idx]
 	_play_stream("bounce", -3.5, pitch)
+	if MetaManager != null and MetaManager.has_method("get_selected_sector_id") and MetaManager.get_selected_sector_id() == "sector_2":
+		_play_stream("stone_bell", -6.5, pitch * 0.92)
 	if charge_tier >= 3:
 		_play_stream("bounce_chime", -5.0, pitch * (1.12 if charge_tier >= 4 else 1.0))
 
@@ -244,6 +246,7 @@ func _synthesize_all() -> void:
 	_streams["boss_roar"] = _synth_boss_roar()
 	_streams["perilous_glint"] = _synth_perilous_glint()
 	_streams["posture_break"] = _synth_posture_break()
+	_streams["stone_bell"] = _synth_stone_bell()
 
 
 func _synth_bounce() -> AudioStreamWAV:
@@ -550,4 +553,16 @@ func _synth_posture_break() -> AudioStreamWAV:
 		var bell := sin(TAU * 784.0 * t) * 0.35 + sin(TAU * 1174.66 * t) * 0.28 + sin(TAU * 1567.98 * t) * 0.20
 		var crack := rng.randf_range(-1.0, 1.0) * exp(-t * 26.0) * 0.42
 		out[i] = clampf((sin(sub_p) * 0.55 + bell * 0.48 + crack) * env * 0.88, -1.0, 1.0)
+	return _make_wav(out)
+
+
+func _synth_stone_bell() -> AudioStreamWAV:
+	var n := int(SAMPLE_RATE * 0.30)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var env := minf(t * 160.0, 1.0) * exp(-t * 9.0)
+		var chime := sin(TAU * 587.33 * t) * 0.50 + sin(TAU * 880.0 * t) * 0.34 + sin(TAU * 1318.5 * t) * 0.16
+		out[i] = clampf(chime * env * 0.62, -1.0, 1.0)
 	return _make_wav(out)

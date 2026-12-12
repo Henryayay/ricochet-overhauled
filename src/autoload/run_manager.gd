@@ -499,7 +499,7 @@ func get_status_potency_multiplier() -> float:
 
 
 func get_max_charge_tier() -> int:
-	if has_apex_hybrid("crimson_sovereign") or get_trait_level("overclock_capacitor") > 0:
+	if has_apex_hybrid("crimson_sovereign") or has_apex_hybrid("sovereign_of_the_deep") or get_trait_level("overclock_capacitor") > 0:
 		return 4
 	return 3
 

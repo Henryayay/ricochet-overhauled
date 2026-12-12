@@ -42,6 +42,12 @@ const VILLAGER_COLORS: Dictionary = {
 	"tavern": Color(0.32, 0.82, 0.50),
 	"apothecary": Color(0.72, 0.48, 0.98),
 	"market": Color(0.98, 0.82, 0.28),
+	"reef_mason": Color(0.84, 0.70, 0.40),
+	"kelp_bakery": Color(0.96, 0.60, 0.44),
+	"tide_shrine": Color(0.30, 0.90, 0.88),
+	"diver_tavern": Color(0.34, 0.84, 0.60),
+	"pearl_alchemist": Color(0.68, 0.54, 1.00),
+	"dredger_market": Color(1.00, 0.82, 0.32),
 }
 
 const PENNANT_COLORS: Array[Color] = [
@@ -92,6 +98,7 @@ var drag_tex: Texture2D = null
 var _rng := RandomNumberGenerator.new()
 var _sim_active: bool = false
 var _last_ground_sig: String = ""
+var _loaded_env_zone: String = ""
 
 
 func set_simulation_active(active: bool) -> void:
@@ -119,6 +126,19 @@ func _ready() -> void:
 	_overlay_layer.z_index = 20
 	add_child(_overlay_layer)
 
+	_reload_zone_anim_frames()
+
+	_init_ambient_life()
+	set_process(_sim_active)
+
+
+func _reload_zone_anim_frames() -> void:
+	var cur_zone := MetaManager.active_zone_id if MetaManager != null else "zone_1"
+	if _loaded_env_zone == cur_zone and not _water_frames.is_empty():
+		return
+	_loaded_env_zone = cur_zone
+	_water_frames.clear()
+	_fountain_frames.clear()
 	for wf_name in ["water_0.png", "water_1.png", "water_2.png"]:
 		var wt := load_env_tex(wf_name)
 		if wt != null:
@@ -127,9 +147,6 @@ func _ready() -> void:
 		var ft := load_env_tex(ff_name)
 		if ft != null:
 			_fountain_frames.append(ft)
-
-	_init_ambient_life()
-	set_process(_sim_active)
 
 
 func _init_ambient_life() -> void:
@@ -217,18 +234,18 @@ func _step_ambient_particles(delta: float) -> void:
 		var data := MetaManager.get_tile(cell)
 		if not data.is_empty():
 			var bt := str(data.get("type", "forge"))
-			if bt in ["forge", "bakery", "tavern", "apothecary", "church"] and _smoke_puffs.size() < 28:
+			if bt in ["forge", "bakery", "tavern", "apothecary", "church", "reef_mason", "kelp_bakery", "tide_shrine", "diver_tavern", "pearl_alchemist"] and _smoke_puffs.size() < 28:
 				var p_col := Color(0.82, 0.84, 0.88, 0.65)
 				var is_spark := false
-				if bt == "forge":
+				if bt == "forge" or bt == "reef_mason":
 					p_col = Color(1.0, 0.56, 0.24, 0.78) if _rng.randf() < 0.38 else Color(0.55, 0.52, 0.56, 0.62)
-				elif bt == "bakery":
+				elif bt == "bakery" or bt == "kelp_bakery":
 					p_col = Color(0.98, 0.94, 0.88, 0.68)
-				elif bt == "apothecary":
-					p_col = Color(0.55, 0.94, 1.0, 0.78)
+				elif bt == "apothecary" or bt == "pearl_alchemist":
+					p_col = Color(0.32, 0.96, 0.90, 0.78)
 					is_spark = true
-				elif bt == "church":
-					p_col = Color(1.0, 0.90, 0.44, 0.78)
+				elif bt == "church" or bt == "tide_shrine":
+					p_col = Color(0.42, 0.94, 1.0, 0.78) if bt == "tide_shrine" else Color(1.0, 0.90, 0.44, 0.78)
 					is_spark = true
 				_smoke_puffs.append({
 					"pos": Vector2((cell.x + 0.5) * TILE_SIZE + _rng.randf_range(-10.0, 10.0), (cell.y + 0.28) * TILE_SIZE),
@@ -340,6 +357,7 @@ func set_drag_state(active: bool, src_cell: Vector2i, hover_cell: Vector2i) -> v
 
 
 func rebuild_town() -> void:
+	_reload_zone_anim_frames()
 	for k in _building_nodes.keys():
 		var n: Node = _building_nodes[k]
 		if is_instance_valid(n):
@@ -404,7 +422,7 @@ func rebuild_town() -> void:
 func _compute_ground_signature() -> String:
 	var bkeys: Array = MetaManager.town_buildings.keys()
 	bkeys.sort()
-	return "%d|%d|%s" % [MetaManager.get_unlocked_tile_count(), MetaManager.unlocked_zones.size(), ",".join(bkeys)]
+	return "%s|%d|%d|%s" % [MetaManager.active_zone_id, MetaManager.get_unlocked_tile_count(), MetaManager.unlocked_zones.size(), ",".join(bkeys)]
 
 
 func _spatial_hash(sx: int, sy: int, salt: int = 0) -> int:
@@ -412,6 +430,20 @@ func _spatial_hash(sx: int, sy: int, salt: int = 0) -> int:
 
 
 func _is_brook_subtile(sx: int, sy: int) -> bool:
+	if MetaManager != null and MetaManager.active_zone_id == "zone_2":
+		# Auto-yield river canals if player built on a tile
+		var t_cell := Vector2i(floori(float(sx) / 2.0), floori(float(sy) / 2.0))
+		if MetaManager.is_valid_tile(t_cell) and not MetaManager.get_tile(t_cell).is_empty():
+			return false
+		# Serene Chinese Shan-Shui jade canals & lotus ponds around the cloister garden
+		var wob_n := 0 if (sx >= 17 and sx <= 22) else int(round(sin(float(sx) * 0.28) * 0.7))
+		if sx >= 4 and sx <= 36 and (sy == 4 + wob_n or sy == 5 + wob_n):
+			return true
+		if sx >= 4 and sx <= 36 and (sy == 34 - wob_n or sy == 35 - wob_n):
+			return true
+		var wob_ew := 0 if (sy >= 17 and sy <= 22) else int(round(sin(float(sy) * 0.28) * 0.7))
+		if sy >= 4 and sy <= 35 and (sx == 4 + wob_ew or sx == 5 + wob_ew or sx == 34 - wob_ew or sx == 35 - wob_ew):
+			return true
 	# Gentle E-W brook along southern meadow edge (sy 41..42) and N-S brook along eastern edge (sx 41..42)
 	var wob_s := 0
 	if sx < 17 or sx > 22:
@@ -577,15 +609,23 @@ func _bake_ground_texture() -> void:
 		var plaza_dst := plaza_world + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
 		ground_img.blend_rect(plaza_img, Rect2i(0, 0, plaza_img.get_width(), plaza_img.get_height()), plaza_dst)
 
-	# 4. Bridges spanning Southern & Eastern Brook
+	# 4. Bridges spanning Southern & Eastern Brook (+ Yunshui Cloister Shan-Shui Canal Bridges!)
 	var b_ns := _load_env_img("bridge_ns.png")
 	if b_ns != null:
 		var b_dst := Vector2i(19 * SUB_TILE, 41 * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
 		ground_img.blend_rect(b_ns, Rect2i(0, 0, 64, 64), b_dst)
+		if MetaManager != null and MetaManager.active_zone_id == "zone_2":
+			for bridge_sy in [4, 34]:
+				var zdst := Vector2i(19 * SUB_TILE, bridge_sy * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
+				ground_img.blend_rect(b_ns, Rect2i(0, 0, 64, 64), zdst)
 	var b_ew := _load_env_img("bridge_ew.png")
 	if b_ew != null:
 		var b_dst2 := Vector2i(41 * SUB_TILE, 19 * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
 		ground_img.blend_rect(b_ew, Rect2i(0, 0, 64, 64), b_dst2)
+		if MetaManager != null and MetaManager.active_zone_id == "zone_2":
+			for bridge_sx in [4, 34]:
+				var zdst2 := Vector2i(bridge_sx * SUB_TILE, 19 * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
+				ground_img.blend_rect(b_ew, Rect2i(0, 0, 64, 64), zdst2)
 
 	# 5. Cobblestone yard pads beneath placed buildings
 	var yard_img := _load_env_img("yard_pad.png")
@@ -729,6 +769,15 @@ func _rebuild_scenery() -> void:
 		["tree_blossom.png", Vector2(418.0, 740.0)],
 		["tree_oak.png", Vector2(868.0, 540.0)],
 	]
+	if MetaManager != null and MetaManager.active_zone_id == "zone_2":
+		meadow_pockets.append_array([
+			["tree_oak.png", Vector2(246.0, 240.0)],
+			["tree_pine.png", Vector2(1038.0, 240.0)],
+			["rock_moss.png", Vector2(238.0, 1020.0)],
+			["tree_blossom.png", Vector2(1042.0, 1020.0)],
+			["tree_pine.png", Vector2(544.0, 246.0)],
+			["tree_pine.png", Vector2(736.0, 246.0)],
+		])
 	for mp in meadow_pockets:
 		var pos := mp[1] as Vector2
 		var st := Vector2i(floori(pos.x / SUB_TILE), floori(pos.y / SUB_TILE))
@@ -835,7 +884,7 @@ func _get_villager_waypoints() -> Array[Dictionary]:
 		Vector2(640.0, 340.0),
 		Vector2(640.0, 940.0),
 	]
-	var trade_ids := MetaManager.VALID_BUILDING_IDS
+	var trade_ids := MetaManager.get_valid_building_ids(MetaManager.active_zone_id) if MetaManager != null else MetaManager.VALID_BUILDING_IDS
 	for i in range(street_pts.size()):
 		pts.append({
 			"type": trade_ids[i % trade_ids.size()],
@@ -895,16 +944,28 @@ func _draw() -> void:
 		draw_arc(wg_center, 34.0, _anim_time * 1.6, _anim_time * 1.6 + PI * 1.3, 20, Color(1.0, 0.88, 0.36, 0.75), 2.0)
 
 
+static func _zone_building_root() -> String:
+	if MetaManager != null and MetaManager.active_zone_id == "zone_2":
+		return SANCTUARY_TEX_ROOT + "zone_2/"
+	return SANCTUARY_TEX_ROOT
+
+
+static func _zone_env_root() -> String:
+	if MetaManager != null and MetaManager.active_zone_id == "zone_2":
+		return SANCTUARY_TEX_ROOT + "zone_2/env/"
+	return ENV_TEX_ROOT
+
+
 static func load_building_tex(filename: String) -> Texture2D:
-	return _load_cached_tex(SANCTUARY_TEX_ROOT + filename, _tex_cache)
+	return _load_cached_tex(_zone_building_root() + filename, _tex_cache)
 
 
 static func load_env_tex(filename: String) -> Texture2D:
-	return _load_cached_tex(ENV_TEX_ROOT + filename, _env_tex_cache)
+	return _load_cached_tex(_zone_env_root() + filename, _env_tex_cache)
 
 
 static func _load_env_img(filename: String) -> Image:
-	var res_path := ENV_TEX_ROOT + filename
+	var res_path := _zone_env_root() + filename
 	if _env_img_cache.has(res_path):
 		return _env_img_cache[res_path] as Image
 

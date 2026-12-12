@@ -35,6 +35,7 @@ func _run_all() -> void:
 	_test_enemy_combat_and_lethality()
 	await _test_bosses_shotgun_and_altar()
 	await _test_randomiser_and_arena()
+	await _test_zone_2_expansion()
 
 	# Wait one frame for queue_free cleanup before quitting
 	await get_tree().process_frame
@@ -173,7 +174,7 @@ func _test_rare_rune_weighting() -> void:
 
 	var draft := DraftOverlay.new()
 	var avail_runes := DataRegistry.get_available_runes(MetaManager.are_rare_runes_unlocked())
-	_assert(avail_runes.size() == 8, "All 8 Runes including 2 Rare Runes must be available at T0, got %d" % avail_runes.size())
+	_assert(avail_runes.size() == 14, "All 14 Runes including 6 Rare Runes must be available at T0, got %d" % avail_runes.size())
 
 	var vamp := DataRegistry.get_trait("vampiric_rune")
 	var fang := DataRegistry.get_trait("crimson_fang")
@@ -192,8 +193,8 @@ func _test_rare_rune_weighting() -> void:
 		if not ord_t5.is_empty() and ord_t5[0].is_rare:
 			rare_first_t5 += 1
 
-	_assert(rare_first_t0 > 0 and rare_first_t0 < 72, "T0 first-pick Rare count over 600 rolls should be >0 and <12%%, got %d" % rare_first_t0)
-	_assert(rare_first_t5 >= 108 and rare_first_t5 <= 192, "T5 first-pick Rare count over 600 rolls should be ~25%% (108-192), got %d" % rare_first_t5)
+	_assert(rare_first_t0 > 0 and rare_first_t0 < 110, "T0 first-pick Rare count over 600 rolls (6/14 Rare pool @ 0.15) should be >0 and <110, got %d" % rare_first_t0)
+	_assert(rare_first_t5 >= 210 and rare_first_t5 <= 305, "T5 first-pick Rare count over 600 rolls should be ~43%% (210-305), got %d" % rare_first_t5)
 
 	# Verify Rare-only partner scaling (owning vampiric_rune does not bypass rare_weight for executioner_brand)
 	RunManager.add_or_upgrade_rune("vampiric_rune")
@@ -203,7 +204,7 @@ func _test_rare_rune_weighting() -> void:
 		for offer in draft._current_offers:
 			if str(offer.get("kind", "")) == "trait":
 				var td: TraitData = offer.get("trait", null)
-				if td != null and td.id == "executioner_brand":
+				if td != null and (td.id == "executioner_brand" or td.id == "abyssal_resonance"):
 					partner_seen_t0 += 1
 
 	MetaManager.town_buildings["10,10"] = {"type": "apothecary", "tier": 5}
@@ -213,7 +214,7 @@ func _test_rare_rune_weighting() -> void:
 		for offer in draft._current_offers:
 			if str(offer.get("kind", "")) == "trait":
 				var td: TraitData = offer.get("trait", null)
-				if td != null and td.id == "executioner_brand":
+				if td != null and (td.id == "executioner_brand" or td.id == "abyssal_resonance"):
 					partner_seen_t5 += 1
 
 	_assert(partner_seen_t0 > 0 and partner_seen_t0 < 80, "T0 Rare-only Evo partner offer rate should stay low (<20%%), got %d/400" % partner_seen_t0)
@@ -401,4 +402,99 @@ func _test_randomiser_and_arena() -> void:
 	spawner.queue_free()
 	entities.queue_free()
 	arena.queue_free()
+	await get_tree().process_frame
+
+
+func _test_zone_2_expansion() -> void:
+	MetaManager._init_empty_town()
+	MetaManager.debug_unlock_zone_2 = false
+
+	# 1. DataRegistry Zone 2 roster, sector, runes, passives, evolutions & apex checks
+	_assert(DataRegistry.get_all_runes().size() == 14, "Expected 14 total Runes after Zone 2, got %d" % DataRegistry.get_all_runes().size())
+	_assert(DataRegistry.get_all_passives().size() == 12, "Expected 12 total Passives after Zone 2, got %d" % DataRegistry.get_all_passives().size())
+	_assert(DataRegistry.get_tier1_evolutions().size() == 13, "Expected 13 Tier-1 Evolutions, got %d" % DataRegistry.get_tier1_evolutions().size())
+	_assert(DataRegistry.get_tier2_apex_hybrids().size() == 6, "Expected 6 Tier-2 Apex Hybrids, got %d" % DataRegistry.get_tier2_apex_hybrids().size())
+	var s2 := DataRegistry.get_sector("sector_2")
+	_assert(s2 != null and s2.id == "sector_2", "Sector 2 Sunken Temple must be registered")
+	for eid in ["jade_crane", "censer_toad", "stone_shishi", "temple_bell", "armored_koi", "basalt_snapper", "leviathan_sluice"]:
+		_assert(DataRegistry.get_enemy(eid) != null, "Zone 2 enemy %s must be registered" % eid)
+		var eframes := SpriteLibrary.get_enemy_frames(eid)
+		_assert(eframes != null and eframes.has_animation("idle"), "SpriteLibrary enemy frames for %s must load" % eid)
+
+	# 2. SpriteLibrary Zone 2 arena props, backdrop & icons
+	var z2_bg := SpriteLibrary.get_background_texture("sector2_arena")
+	_assert(z2_bg != null and z2_bg.get_width() == 720 and z2_bg.get_height() == 1280, "Zone 2 720x1280 backdrop must load")
+	var pillar_tex := SpriteLibrary.get_tile_frame("pillar_z2", 0)
+	var shrine_tex := SpriteLibrary.get_tile_texture("sunken_shrine_altar")
+	var seg_tex := SpriteLibrary.get_tile_frame("leviathan_segment", 0)
+	_assert(pillar_tex != null and shrine_tex != null and seg_tex != null, "Zone 2 pillar/shrine/dragon textures must load")
+	for ic in ["tidal_crest", "maelstrom_core", "current_rider", "riptide_crusher", "leviathan_maelstrom", "sovereign_of_the_deep"]:
+		var itex := SpriteLibrary.get_trait_icon(ic)
+		_assert(itex != null and itex.get_width() == 24 and itex.get_height() == 24, "Zone 2 icon %s (24x24) must load" % ic)
+
+	# 3. MetaManager v4 unlock gate, cross-town bonuses, BP Transmute & Rare Pin
+	_assert(not MetaManager.can_unlock_zone_2(), "Fresh save cannot unlock Zone 2")
+	MetaManager.best_wave = 10
+	MetaManager.town_buildings["8,8"] = {"type": "forge", "tier": 3}
+	MetaManager.town_buildings["9,8"] = {"type": "bakery", "tier": 3}
+	_assert(not MetaManager.can_unlock_zone_2(), "Zone 2 unlock requires 3x T3+ Zone 1 trades, not 2")
+	MetaManager.town_buildings["10,8"] = {"type": "market", "tier": 3}
+	_assert(MetaManager.can_unlock_zone_2(), "Zone 2 unlocks cleanly after F10 + 3x T3 Zone 1 trades")
+
+	MetaManager.relic_shards = 1500
+	MetaManager.blueprints = 10
+	_assert(MetaManager.switch_zone("zone_2"), "Switching to Yunshui Cloister succeeds")
+	_assert(MetaManager.build_at_tile("reef_mason", Vector2i(8, 8)), "Build Zone 2 Stonecarver Kiln")
+	MetaManager.town_buildings["9,8"] = {"type": "dredger_market", "tier": 3}
+	MetaManager.town_buildings["10,8"] = {"type": "pearl_alchemist", "tier": 4}
+	_assert(MetaManager.get_bank_base_bonus() > 0.0 and MetaManager.get_damage_bonus() > 0.0, "Cross-town Zone 1 Forge + Zone 2 Kiln stack globally")
+	_assert(MetaManager.is_rare_pin_unlocked() and MetaManager.is_bp_transmute_unlocked(), "Dredger Market T3 unlocks Rare Pin & BP Transmute")
+	var bp_before := MetaManager.blueprints
+	_assert(MetaManager.transmute_blueprint() and MetaManager.blueprints == bp_before + 1, "BP Transmute converts 120 SHD -> 1 BP")
+
+	# 4. Sector2SunkenTemple aqueduct water, rising/sinking pillars & Zone 2 WaveSpawner + Bosses
+	var arena2 := Sector2SunkenTemple.new()
+	var entities2 := Node2D.new()
+	var spawner2 := WaveSpawner.new()
+	get_tree().root.add_child(arena2)
+	get_tree().root.add_child(entities2)
+	get_tree().root.add_child(spawner2)
+	spawner2.setup(arena2, entities2, null)
+
+	_assert(arena2.is_point_in_water(Vector2(180.0, 138.0)), "Aqueduct sluice crossing must be water")
+	_assert(not arena2.is_point_in_water(Vector2(180.0, 320.0)), "Dry center Bagua platform must NOT be water")
+	_assert(arena2.is_point_in_water(Vector2(224.0, 320.0)), "Bagua annular moat must be water")
+	var lname := arena2.apply_arena_layout("dragon_gates")
+	_assert(lname == "Dragon Sluice Gates" and arena2._layout_bumper_positions.size() == 4, "Dragon Sluice Gates spawns 4 Tidal Pillars")
+
+	RunManager.start_run("kip")
+	spawner2.start_wave(1)
+	_assert(spawner2.get_current_layout_id() == "aqueduct_courtyard", "Zone 2 F1 uses aqueduct_courtyard")
+	spawner2.clear_all_enemies_and_bullets()
+
+	spawner2.start_wave(5)
+	var found_xuanwu := false
+	for e in spawner2.active_enemies:
+		if is_instance_valid(e) and e.enemy_id == "basalt_snapper":
+			found_xuanwu = true
+			break
+	_assert(found_xuanwu, "Zone 2 W5 must spawn Xuanwu, Basalt Tortoise mini-boss")
+	spawner2.clear_all_enemies_and_bullets()
+
+	spawner2.start_wave(10)
+	var found_dragon := false
+	for e in spawner2.active_enemies:
+		if is_instance_valid(e) and e.enemy_id == "leviathan_sluice":
+			found_dragon = true
+			_assert((e as LeviathanSluiceBoss)._body_segments.size() == 4 and is_instance_valid((e as LeviathanSluiceBoss)._tail_core), "Ao-Run spawns 4 dragon segments + tail pearl core")
+			break
+	_assert(found_dragon, "Zone 2 W10 must spawn Ao-Run, Jade Water-Dragon boss")
+
+	RunManager.apex_hybrids.append("sovereign_of_the_deep")
+	_assert(RunManager.get_max_charge_tier() == 4, "Sovereign of the Deep unlocks Charge Tier 4")
+
+	spawner2.clear_all_enemies_and_bullets()
+	spawner2.queue_free()
+	entities2.queue_free()
+	arena2.queue_free()
 	await get_tree().process_frame
