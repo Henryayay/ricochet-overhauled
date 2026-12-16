@@ -9,6 +9,7 @@ var damage: float = 45.0
 var charge_tier: int = 0
 var wall_bounces: int = 1
 var knockback: float = 115.0
+var force_bank_shot: bool = false
 
 var _beam_points_local: PackedVector2Array = PackedVector2Array()
 var _crackle_points_local: PackedVector2Array = PackedVector2Array()
@@ -22,13 +23,15 @@ func setup(
 	p_dir: Vector2,
 	p_dmg: float,
 	p_tier: int = 0,
-	p_wall_bounces: int = 1
+	p_wall_bounces: int = 1,
+	p_force_bank: bool = false
 ) -> void:
 	global_position = p_pos
 	direction = p_dir.normalized() if p_dir.length_squared() > 0.001 else Vector2.UP
 	damage = p_dmg
 	charge_tier = p_tier
 	wall_bounces = maxi(0, p_wall_bounces)
+	force_bank_shot = p_force_bank
 	knockback = 185.0 if charge_tier >= 3 else (140.0 if charge_tier >= 2 else 105.0)
 	z_index = 18
 
@@ -127,8 +130,8 @@ func _fire_ricochet_sniper_beam() -> void:
 			elif enemy.get("mark_stacks") != null:
 				was_marked = int(enemy.get("mark_stacks")) > 0
 
-			# Bank-Shot Crit on reflected segments (seg_idx >= 1); direct shots stay flat 1.0x!
-			var is_bank_shot := seg_idx >= 1
+			# Bank-Shot Crit on reflected segments (seg_idx >= 1) or Bagua Sanctuary shots; direct shots stay flat 1.0x!
+			var is_bank_shot := force_bank_shot or seg_idx >= 1
 			var seg_dmg := damage * (1.0 + 0.18 * float(seg_idx))
 			if was_marked:
 				seg_dmg *= execute_mult

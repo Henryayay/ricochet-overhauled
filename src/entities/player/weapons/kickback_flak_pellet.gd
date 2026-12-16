@@ -12,6 +12,7 @@ var can_crack_shield: bool = false
 var explosive_slag: bool = false
 var wall_bounces_left: int = 1
 var bounces_used: int = 0
+var force_bank_shot: bool = false
 
 var _lifetime: float = 0.54
 var _age: float = 0.0
@@ -29,7 +30,8 @@ func setup(
 	kb: float = 115.0,
 	crack_shield: bool = false,
 	slag_explode: bool = false,
-	p_wall_bounces: int = 1
+	p_wall_bounces: int = 1,
+	p_force_bank: bool = false
 ) -> void:
 	global_position = origin
 	direction = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.UP
@@ -40,6 +42,7 @@ func setup(
 	explosive_slag = slag_explode
 	wall_bounces_left = maxi(0, p_wall_bounces)
 	bounces_used = 0
+	force_bank_shot = p_force_bank
 	_swarmer_pierces_left = 1 if tier >= 2 else 0
 	_hit_ids.clear()
 	speed = randf_range(615.0, 695.0) * (1.08 if tier >= 3 else 1.0)
@@ -128,7 +131,7 @@ func _on_body_entered(body: Node2D) -> void:
 		if _hit_ids.has(body_id):
 			return
 		_hit_ids[body_id] = true
-		var is_bank := bounces_used >= 1
+		var is_bank := force_bank_shot or bounces_used >= 1
 		var hit_dmg := damage
 		if is_bank:
 			hit_dmg *= (1.0 + 0.18 * float(bounces_used))

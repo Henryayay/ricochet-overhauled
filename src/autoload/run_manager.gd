@@ -66,6 +66,16 @@ var banished_traits: Array[String] = []
 var rerolls_left: int = 1
 var banishes_left: int = 0
 var god_mode: bool = false
+var _elite_reroll_granted_this_floor: bool = false
+
+
+func _ready() -> void:
+	if not wave_started.is_connected(_on_wave_started_reset_floor):
+		wave_started.connect(_on_wave_started_reset_floor)
+
+
+func _on_wave_started_reset_floor(_wave: int, _total: int, _endless: bool) -> void:
+	_elite_reroll_granted_this_floor = false
 
 
 func start_run(hero_id: String = "") -> void:
@@ -111,6 +121,7 @@ func start_run(hero_id: String = "") -> void:
 
 	rerolls_left = MetaManager.get_starting_rerolls()
 	banishes_left = MetaManager.get_starting_banishes()
+	_elite_reroll_granted_this_floor = false
 
 	VFXManager.set_base_time_scale(1.0)
 	AudioManager.set_focus_muffle(false)
@@ -360,6 +371,70 @@ func use_reroll() -> bool:
 		return false
 	rerolls_left -= 1
 	return true
+
+
+func try_grant_elite_reroll() -> bool:
+	if not is_run_active or _elite_reroll_granted_this_floor:
+		return false
+	if get_passive_level("executioner_toll") < 2:
+		return false
+	_elite_reroll_granted_this_floor = true
+	rerolls_left += 1
+	return true
+
+
+# ------------------------------------------------------------------------------
+# Kinetic Alchemy Aspect Resonance (Hades-inspired Cross-Slot Thresholds)
+# ------------------------------------------------------------------------------
+
+func get_aspect_counts() -> Dictionary:
+	var counts: Dictionary = {
+		"crimson": 0,
+		"volt": 0,
+		"prism": 0,
+		"abyss": 0,
+	}
+	var seen_ids: Dictionary = {}
+	for dict_ref in [equipped_runes, equipped_passives, _fused_trait_levels]:
+		for tid_var in (dict_ref as Dictionary).keys():
+			var tid := str(tid_var)
+			var lv: int = clampi(int((dict_ref as Dictionary)[tid_var]), 0, 3)
+			if lv <= 0:
+				continue
+			var prev_lv: int = int(seen_ids.get(tid, 0))
+			if lv > prev_lv:
+				seen_ids[tid] = lv
+	for tid_key in seen_ids.keys():
+		var td := DataRegistry.get_trait(str(tid_key))
+		if td != null and counts.has(td.aspect):
+			counts[td.aspect] = int(counts[td.aspect]) + int(seen_ids[tid_key])
+	return counts
+
+
+func get_aspect_tier(aspect_id: String) -> int:
+	var cnt: int = int(get_aspect_counts().get(aspect_id, 0))
+	if cnt >= 6:
+		return 2
+	if cnt >= 3:
+		return 1
+	return 0
+
+
+func get_crimson_multi_status_bonus() -> float:
+	var t := get_aspect_tier("crimson")
+	return 0.30 if t >= 2 else (0.18 if t == 1 else 0.0)
+
+
+func get_prism_bank_crit_bonus() -> float:
+	return 0.15 if get_aspect_tier("prism") >= 1 else 0.0
+
+
+func get_prism_extra_bounces() -> int:
+	return 1 if get_aspect_tier("prism") >= 1 else 0
+
+
+func get_abyss_slam_bonus() -> float:
+	return 0.35 if get_aspect_tier("abyss") >= 1 else 0.0
 
 
 # ------------------------------------------------------------------------------

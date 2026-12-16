@@ -25,6 +25,7 @@ var _rune_hdr_lbl: Label
 var _rune_slots_hbox: HBoxContainer
 var _passive_hdr_lbl: Label
 var _passive_slots_hbox: HBoxContainer
+var _aspect_row: HBoxContainer
 var _reroll_btn: Button
 var _banish_btn: Button
 
@@ -269,6 +270,11 @@ func _build_ui() -> void:
 	_passive_slots_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_passive_slots_hbox.add_theme_constant_override("separation", 5)
 	pass_row.add_child(_passive_slots_hbox)
+
+	# Row 2b: Aspect Resonance Strip (CRIMSON / VOLT / PRISM / ABYSS)
+	_aspect_row = HBoxContainer.new()
+	_aspect_row.add_theme_constant_override("separation", 5)
+	b_vbox.add_child(_aspect_row)
 
 	# Row 3: Reroll & Banish
 	var act_row := HBoxContainer.new()
@@ -698,6 +704,11 @@ func _build_trait_card(trait_data: TraitData) -> Control:
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_row.add_child(name_lbl)
 
+	var asp_def: Dictionary = DataRegistry.get_aspect_def(trait_data.aspect)
+	var asp_name := str(asp_def.get("name", "CRIMSON"))
+	var asp_col: Color = asp_def.get("color", UITheme.CYAN)
+	top_row.add_child(UITheme.make_chip(asp_name, asp_col, false, 8))
+
 	if _banish_mode:
 		top_row.add_child(UITheme.make_chip("BANISH", UITheme.CRIMSON, true, 8))
 	elif is_passive:
@@ -836,6 +847,21 @@ func _rebuild_bottom_strip() -> void:
 			_passive_slots_hbox.add_child(UITheme.make_icon_badge(pid, int(RunManager.equipped_passives[pid]), "passive", 26))
 		else:
 			_passive_slots_hbox.add_child(_make_empty_slot(26))
+
+	if _aspect_row != null:
+		for c in _aspect_row.get_children():
+			c.queue_free()
+		var asp_counts := RunManager.get_aspect_counts()
+		for aid in DataRegistry.get_aspect_order():
+			var def := DataRegistry.get_aspect_def(aid)
+			var cnt := int(asp_counts.get(aid, 0))
+			var tier := RunManager.get_aspect_tier(aid)
+			var col: Color = def.get("color", UITheme.TEXT_MUTED)
+			var star := "★★" if tier >= 2 else ("★" if tier == 1 else "")
+			var txt := "%s %d%s" % [str(def.get("name", aid)).substr(0, 3), cnt, star]
+			var chip := UITheme.make_chip(txt, col if cnt > 0 else UITheme.TEXT_MUTED, tier >= 1, 8)
+			chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_aspect_row.add_child(chip)
 
 	_reroll_btn.text = "REROLL (%d)" % RunManager.rerolls_left
 	_reroll_btn.disabled = RunManager.rerolls_left <= 0

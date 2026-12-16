@@ -833,8 +833,8 @@ func _on_floor_modifiers_changed(_wave: int, layout_name: String, theme_name: St
 	_floor_toast_title.text = "%s  •  %s" % [layout_name, theme_name]
 	if event_id != "" and event_title != "":
 		_floor_toast_event.visible = true
-		_floor_toast_event.text = "★ %s" % event_title.to_upper()
-		var ev_col := UITheme.GOLD_BRIGHT if event_id == "gilded_swarm" else UITheme.CRIMSON
+		_floor_toast_event.text = event_title if event_id == "z2_guide" else ("★ %s" % event_title.to_upper())
+		var ev_col := UITheme.CYAN if event_id == "z2_guide" else (UITheme.GOLD_BRIGHT if (event_id == "gilded_swarm" or event_id == "jade_flock") else UITheme.CRIMSON)
 		UITheme.apply_ui_label(_floor_toast_event, 9, ev_col, true)
 		_floor_toast_panel.size = Vector2(292, 40)
 	else:

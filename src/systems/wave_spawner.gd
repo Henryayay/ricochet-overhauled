@@ -114,6 +114,8 @@ func start_wave(wave_num: int) -> void:
 	RunManager.is_endless = true
 	RunManager.active_floor_event = ""
 	RunManager.floor_loot_multiplier = 1.0
+	if is_instance_valid(_player) and _player.has_method("reset_wave_mechanics"):
+		_player.call("reset_wave_mechanics")
 	var z2 := _is_sector_2()
 
 	if _arena != null:
@@ -158,9 +160,14 @@ func start_wave(wave_num: int) -> void:
 	var event_title := _get_event_display_title(_current_event_id)
 
 	_apply_floor_event(_current_event_id)
+	var toast_ev_id := _current_event_id
+	var toast_ev_title := event_title
+	if z2 and current_wave == 1 and toast_ev_id == "":
+		toast_ev_id = "z2_guide"
+		toast_ev_title = "CANALS: SURF FOR CHARGE  •  BAGUA PAD: BANK SHOT"
 
 	RunManager.wave_started.emit(current_wave, 0, true)
-	RunManager.floor_modifiers_changed.emit(current_wave, layout_name, theme_name, _current_event_id, event_title)
+	RunManager.floor_modifiers_changed.emit(current_wave, layout_name, theme_name, toast_ev_id, toast_ev_title)
 
 	var plan := _build_zone2_wave_plan(current_wave) if z2 else _build_wave_plan(current_wave)
 	if not plan.is_empty():

@@ -23,7 +23,13 @@ const VOID_TETHER_CD := 0.16
 const HEMOPYRE_ENEMY_CD := 0.95
 const FROST_SHATTER_ENEMY_CD := 1.50
 const CRUSH_ENEMY_CD := 0.55
+const RUPTURE_ENEMY_CD := 0.45
+const CRYO_CRACK_ENEMY_CD := 0.50
+const PRISM_REFRACT_ENEMY_CD := 0.40
 const MAX_TRANSIENT_RINGS := 18
+const MAX_CINDER_COALS := 3
+const MAX_MAELSTROM_BEACONS := 2
+const ARC_WIRE_TICK := 0.35
 
 const ASTRAL_LINE_DURATION := 1.05
 const ASTRAL_LINE_TICK := 0.35
@@ -54,8 +60,16 @@ var _void_tether_cd: Dictionary = {}
 var _hemopyre_cd: Dictionary = {}
 var _frost_shatter_cd: Dictionary = {}
 var _crush_cd: Dictionary = {}
+var _rupture_cd: Dictionary = {}
+var _cryo_crack_cd: Dictionary = {}
+var _prism_refract_cd: Dictionary = {}
 var _reaper_bolt_hits: Dictionary = {}
 var _wall_bounce_sonar_count: int = 0
+var _launch_bounce_count: int = 0
+var _last_wall_bounce_pos: Vector2 = Vector2.INF
+var _cinder_superheat_timer: float = 0.0
+var _echo_wake_pos: Vector2 = Vector2.INF
+var _echo_wake_timer: float = 0.0
 
 # Delayed Torin Phantom Echo flak aftershocks
 var _pending_aftershocks: Array[Dictionary] = []
@@ -65,6 +79,12 @@ var _pending_aftershocks: Array[Dictionary] = []
 var _lightning_arcs: Array[Dictionary] = []
 # _astral_lines: Array of {points: PackedVector2Array, timer: float, max_time: float, tick_accum: float, damage: float, tier: int}
 var _astral_lines: Array[Dictionary] = []
+# _arc_wires: Array of {a: Vector2, b: Vector2, timer: float, max_time: float, tick_accum: float, lv: int, tier: int}
+var _arc_wires: Array[Dictionary] = []
+# _cinder_coals: Array of {pos: Vector2, timer: float, max_time: float, lv: int, dps: float}
+var _cinder_coals: Array[Dictionary] = []
+# _maelstrom_beacons: Array of {pos: Vector2, dir: Vector2, timer: float, max_time: float, lv: int, tier: int, arm_grace: float}
+var _maelstrom_beacons: Array[Dictionary] = []
 # _transient_rings: Array of {pos: Vector2, max_radius: float, color: Color, timer: float, duration: float, inward: bool}
 var _transient_rings: Array[Dictionary] = []
 # _eclipse_core: empty when inactive; single crisp dark-gold core when active
@@ -121,12 +141,23 @@ func reset() -> void:
 	_hemopyre_cd.clear()
 	_frost_shatter_cd.clear()
 	_crush_cd.clear()
+	_rupture_cd.clear()
+	_cryo_crack_cd.clear()
+	_prism_refract_cd.clear()
 	_reaper_bolt_hits.clear()
 	_wall_bounce_sonar_count = 0
+	_launch_bounce_count = 0
+	_last_wall_bounce_pos = Vector2.INF
+	_cinder_superheat_timer = 0.0
+	_echo_wake_pos = Vector2.INF
+	_echo_wake_timer = 0.0
 
 	_pending_aftershocks.clear()
 	_lightning_arcs.clear()
 	_astral_lines.clear()
+	_arc_wires.clear()
+	_cinder_coals.clear()
+	_maelstrom_beacons.clear()
 	_transient_rings.clear()
 	_eclipse_core.clear()
 
@@ -278,6 +309,13 @@ func _physics_process(delta: float) -> void:
 	_decay_cooldown_dict(_hemopyre_cd, delta)
 	_decay_cooldown_dict(_frost_shatter_cd, delta)
 	_decay_cooldown_dict(_crush_cd, delta)
+	_decay_cooldown_dict(_rupture_cd, delta)
+	_decay_cooldown_dict(_cryo_crack_cd, delta)
+	_decay_cooldown_dict(_prism_refract_cd, delta)
+	if _cinder_superheat_timer > 0.0:
+		_cinder_superheat_timer = maxf(0.0, _cinder_superheat_timer - delta)
+	if _echo_wake_timer > 0.0:
+		_echo_wake_timer = maxf(0.0, _echo_wake_timer - delta)
 
 	# 1. Delayed Torin Phantom Echo flak aftershocks
 	if not _pending_aftershocks.is_empty():
@@ -332,6 +370,47 @@ func _physics_process(delta: float) -> void:
 			if float(ring["timer"]) >= float(ring["duration"]):
 				_transient_rings.remove_at(i)
 
+	# 6. Storm Conduit Arc Wires
+	if not _arc_wires.is_empty():
+		needs_redraw = true
+		for i in range(_arc_wires.size() - 1, -1, -1):
+			var wire: Dictionary = _arc_wires[i]
+			wire["timer"] = float(wire["timer"]) - delta
+			if float(wire["timer"]) <= 0.0:
+				_arc_wires.remove_at(i)
+				continue
+			wire["tick_accum"] = float(wire["tick_accum"]) + delta
+			if float(wire["tick_accum"]) >= ARC_WIRE_TICK:
+				wire["tick_accum"] = float(wire["tick_accum"]) - ARC_WIRE_TICK
+				_tick_arc_wire(wire)
+
+	# 7. Ember Brand Cinder Coals (dashing through consumes -> superheats Burn + 32px spread)
+	if not _cinder_coals.is_empty():
+		needs_redraw = true
+		var ppos := player.global_position
+		for i in range(_cinder_coals.size() - 1, -1, -1):
+			var coal: Dictionary = _cinder_coals[i]
+			coal["timer"] = float(coal["timer"]) - delta
+			if float(coal["timer"]) <= 0.0:
+				_cinder_coals.remove_at(i)
+				continue
+			if ppos.distance_to(coal["pos"]) <= 20.0:
+				_consume_cinder_coal(i)
+
+	# 8. Maelstrom Core Ricochet Beacons (dashing through detonates after brief arm grace)
+	if not _maelstrom_beacons.is_empty():
+		needs_redraw = true
+		var ppos := player.global_position
+		for i in range(_maelstrom_beacons.size() - 1, -1, -1):
+			var beacon: Dictionary = _maelstrom_beacons[i]
+			beacon["timer"] = float(beacon["timer"]) - delta
+			beacon["arm_grace"] = maxf(0.0, float(beacon["arm_grace"]) - delta)
+			if float(beacon["timer"]) <= 0.0:
+				_maelstrom_beacons.remove_at(i)
+				continue
+			if float(beacon["arm_grace"]) <= 0.0 and ppos.distance_to(beacon["pos"]) <= 24.0:
+				_detonate_maelstrom_beacon(i)
+
 	if needs_redraw and is_instance_valid(_vfx_drawer):
 		_vfx_drawer.queue_redraw()
 
@@ -365,6 +444,7 @@ func on_weapon_hit_enemy(enemy_var: Variant, hit_dir: Vector2, charge_tier: int,
 
 	var was_killed: bool = bool(result.get("killed", false))
 	var was_crit: bool = bool(result.get("crit", false))
+	var is_bank_hit: bool = bool(result.get("is_bank_shot", false))
 	var was_bleeding := _is_enemy_bleeding(enemy)
 	var was_burning := _is_enemy_burning(enemy)
 	var was_chilled := _is_enemy_chilled(enemy)
@@ -372,8 +452,11 @@ func on_weapon_hit_enemy(enemy_var: Variant, hit_dir: Vector2, charge_tier: int,
 	var storm_lv := _rune_level("storm_conduit")
 	var void_lv := _rune_level("void_tether")
 
+	# Consume nearby Cinder Coals or detonate Maelstrom Beacons near impact
+	_try_trigger_field_nodes_near(hit_pos, 26.0)
+
 	if was_killed:
-		_handle_enemy_killed(enemy, was_bleeding, was_crit)
+		_handle_enemy_killed(enemy, was_bleeding, was_crit, is_bank_hit, was_burning)
 		if storm_lv > 0:
 			_try_chain_lightning_from_hit(enemy, hit_pos, storm_lv, charge_tier)
 		if void_lv > 0:
@@ -383,7 +466,7 @@ func on_weapon_hit_enemy(enemy_var: Variant, hit_dir: Vector2, charge_tier: int,
 	if not _is_enemy_alive(enemy):
 		return
 
-	_apply_on_hit_runes_and_evolutions(enemy, dir, charge_tier, was_chilled, was_burning)
+	_apply_on_hit_runes_and_evolutions(enemy, dir, charge_tier, was_chilled, was_burning, is_bank_hit, was_crit)
 
 	if storm_lv > 0:
 		_try_chain_lightning_from_hit(enemy, hit_pos, storm_lv, charge_tier)
@@ -396,7 +479,9 @@ func _apply_on_hit_runes_and_evolutions(
 	dir: Vector2,
 	charge_tier: int,
 	was_chilled: bool,
-	was_burning: bool
+	was_burning: bool,
+	is_bank_hit: bool = false,
+	was_crit: bool = false
 ) -> void:
 	var potency := _status_potency()
 	var crimson_lv := _rune_level("crimson_fang")
@@ -404,66 +489,87 @@ func _apply_on_hit_runes_and_evolutions(
 	var rime_lv := _rune_level("rime_shard")
 	var exec_lv := _rune_level("executioner_brand")
 
-	# 1. Crimson Fang: Bleed 1 / 2 / 3 stacks
+	# 1. Crimson Fang: Bleed 1 / 2 / 3 stacks + Rupture on charged/heavy knock hits
 	if crimson_lv > 0 and enemy.has_method("apply_bleed"):
+		var had_bleed := _is_enemy_bleeding(enemy)
 		enemy.call("apply_bleed", crimson_lv, 4.0)
+		if had_bleed and (charge_tier >= 2 or is_bank_hit):
+			_try_crimson_rupture(enemy, dir, charge_tier, crimson_lv)
 
-	# 2. Ember Brand: Burn DoT dps = (7 + 4*lv) * potency
+	# 2. Ember Brand: Burn DoT dps = (7 + 4*lv) * potency (+Cinder Coal superheat!)
 	if ember_lv > 0 and enemy.has_method("apply_burn"):
 		var dps := (7.0 + 4.0 * float(ember_lv)) * potency
+		if _cinder_superheat_timer > 0.0:
+			dps *= (1.0 + [0.0, 0.25, 0.35, 0.45][clampi(ember_lv, 1, 3)])
 		enemy.call("apply_burn", dps, 3.5)
 
-	# 3. Rime Shard: Clean on-enemy Frostbite + Brittle (ZERO floor circles!)
+	# 3. Rime Shard: Clean on-enemy Frostbite + Brittle + Cryo-Crack ice shard on Bank/T2+ hit
 	if rime_lv > 0 and enemy.has_method("apply_chill"):
 		enemy.call("apply_chill", 3.2, RIME_SLOW[rime_lv], RIME_BRITTLE[rime_lv] * potency)
+		if (is_bank_hit or charge_tier >= 2) and was_chilled:
+			_try_cryo_crack(enemy, dir, charge_tier, rime_lv)
 
 	# 4. Executioner's Brand: Hunter's Mark stack
 	if exec_lv > 0 and enemy.has_method("apply_mark"):
 		enemy.call("apply_mark", 1, 6.0)
 
-	# 4b. Zone 2 Tidal Crest: Soak + compact 34px Wave Splash
+	# 4b. Tidal Crest (Universal): Soak + 36px forward Hydro-Surge shoving foes toward walls
 	var tidal_lv := _rune_level("tidal_crest")
 	if tidal_lv > 0 and _is_enemy_alive(enemy):
 		if enemy.has_method("apply_soak"):
 			enemy.call("apply_soak", 4.5)
 		_trigger_tidal_splash(enemy, dir, charge_tier, tidal_lv)
 
-	# 4c. Zone 2 Sandstone Seal: Calcify + knockback slam nudge
+	# 4c. Sandstone Seal (Universal): Calcify + knockback slam nudge
 	var seal_lv := _rune_level("sandstone_seal")
 	if seal_lv > 0 and _is_enemy_alive(enemy):
 		var calc_slow: float = [0.0, 0.20, 0.28, 0.35][clampi(seal_lv, 1, 3)]
 		if enemy.has_method("apply_calcify"):
 			enemy.call("apply_calcify", 4.0, calc_slow)
 		if enemy.has_method("apply_pull") and not _is_enemy_boss(enemy):
-			enemy.call("apply_pull", enemy.global_position + dir * 28.0, 45.0 + 15.0 * float(seal_lv))
+			enemy.call("apply_pull", enemy.global_position + dir * 28.0, 48.0 + 16.0 * float(seal_lv))
 
-	# 4d. Zone 2 Maelstrom Core (Rare): compact 42-50px whirlpool (54px fused Abyssal Whirlpool)
+	# 4d. Maelstrom Core (Rare, Universal): Bank hits plant 3.2s Beacons (max 2) that detonate on hit/dash
 	var mael_lv := _rune_level("maelstrom_core")
-	if mael_lv > 0 and _is_enemy_alive(enemy) and charge_tier >= 1:
-		_trigger_maelstrom_whirlpool(enemy.global_position, dir, charge_tier, mael_lv)
+	if mael_lv > 0 and _is_enemy_alive(enemy) and (is_bank_hit or charge_tier >= 1):
+		_plant_maelstrom_beacon(enemy.global_position, dir, charge_tier, mael_lv)
 
-	# 4e. Zone 2 Shatterglass Tide (Rare): Soaked or Brittle targets fire 2-3 aimed rebound crystal splinters
+	# 4e. Shatterglass Tide (Rare, Universal): Any status-afflicted foe refracts 2-3 aimed Prism Splinters
 	var glass_lv := _rune_level("shatterglass_tide")
-	if glass_lv > 0 and _is_enemy_alive(enemy) and (_is_enemy_soaked(enemy) or _is_enemy_chilled(enemy)):
+	var has_any_status := _is_enemy_soaked(enemy) or _is_enemy_chilled(enemy) or _is_enemy_bleeding(enemy) or _is_enemy_burning(enemy) or _is_enemy_calcified(enemy)
+	if glass_lv > 0 and _is_enemy_alive(enemy) and has_any_status:
 		var gid := enemy.get_instance_id()
 		if not _frost_shatter_cd.has(gid):
 			_frost_shatter_cd[gid] = 0.45
+			var extra_b := RunManager.get_prism_extra_bounces() if RunManager != null and RunManager.has_method("get_prism_extra_bounces") else 0
 			var s_count: int = 2 if glass_lv == 1 else 3
 			var s_angles: Array = [-0.22, 0.22] if s_count == 2 else [-0.24, 0.0, 0.24]
 			var s_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * [0.0, 0.32, 0.38, 0.45][glass_lv], maxi(charge_tier, 1))
 			for ang in s_angles:
 				var sdir := (-dir).rotated(float(ang)).normalized()
-				_spawn_spark_bolt(enemy.global_position + sdir * 8.0, sdir, s_dmg, null, glass_lv >= 3, Color(0.60, 0.94, 1.0), false, 1)
+				_spawn_spark_bolt(enemy.global_position + sdir * 8.0, sdir, s_dmg, null, glass_lv >= 3, Color(0.60, 0.94, 1.0), false, 1 + extra_b)
 
-	# 4f. Zone 2 Apex Hybrid: Tempest Refraction (+25 / -25 deg aimed crystal rays off Chilled/Calcified targets)
+	# 4f. Prism Aspect T2 (6+ Pips): Bank Crits refract twin ±22 deg aimed prism rays (0.4s CD)
+	if _is_enemy_alive(enemy) and was_crit and is_bank_hit and RunManager != null and RunManager.get_aspect_tier("prism") >= 2:
+		var pid := enemy.get_instance_id()
+		if not _prism_refract_cd.has(pid):
+			_prism_refract_cd[pid] = PRISM_REFRACT_ENEMY_CD
+			var extra_pb := RunManager.get_prism_extra_bounces()
+			var pdmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.38, maxi(charge_tier, 1))
+			for ang in [-0.384, 0.384]:
+				var pdir := dir.rotated(float(ang)).normalized()
+				_spawn_spark_bolt(enemy.global_position + pdir * 8.0, pdir, pdmg, null, false, Color(0.78, 0.66, 1.0), false, 1 + extra_pb)
+
+	# 4g. Apex Hybrid: Tempest Refraction (+25 / -25 deg aimed crystal rays off Chilled/Calcified targets)
 	if _is_enemy_alive(enemy) and _has_fusion("tempest_refraction") and (_is_enemy_chilled(enemy) or _is_enemy_calcified(enemy)):
 		var rid := enemy.get_instance_id()
 		if not _crush_cd.has(rid):
 			_crush_cd[rid] = 0.45
+			var extra_tb := RunManager.get_prism_extra_bounces() if RunManager != null and RunManager.has_method("get_prism_extra_bounces") else 0
 			var r_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.58, maxi(charge_tier, 2))
 			for ang in [-0.436, 0.436]:
 				var rdir := dir.rotated(float(ang)).normalized()
-				_spawn_spark_bolt(enemy.global_position + rdir * 8.0, rdir, r_dmg, null, true, Color(0.68, 0.98, 1.0), false, 1)
+				_spawn_spark_bolt(enemy.global_position + rdir * 8.0, rdir, r_dmg, null, true, Color(0.68, 0.98, 1.0), false, 1 + extra_tb)
 
 	# 5. Tier-1 Evolution: Frost Shatter (rime_shard + ember_brand) -> Permafrost Fracture
 	if _is_enemy_alive(enemy) and _has_fusion("frost_shatter"):
@@ -486,18 +592,40 @@ func _apply_on_hit_runes_and_evolutions(
 # ------------------------------------------------------------------------------
 
 func _on_launched(_dir: Vector2, _speed: float) -> void:
-	pass
+	_launch_bounce_count = 0
+	_last_wall_bounce_pos = Vector2.INF
 
 
 func _on_wall_bounced(hit_pos: Vector2, normal: Vector2, charge_tier: int, _was_recoil: bool) -> void:
 	if not RunManager.is_run_active:
 		return
 	var n := normal.normalized() if normal.length_squared() > 0.001 else Vector2.DOWN
+	_launch_bounce_count += 1
 
-	# Storm Conduit: Tight Chain Lightning discharge on wall bounce
+	# Storm Conduit: Tight Chain Lightning discharge + 2-wall Arc Wire stitching!
 	var storm_lv := _rune_level("storm_conduit")
 	if storm_lv > 0:
 		_fire_chain_lightning(hit_pos, null, storm_lv, charge_tier, 78.0 + float(storm_lv) * 12.0)
+		if _last_wall_bounce_pos != Vector2.INF and _last_wall_bounce_pos.distance_to(hit_pos) >= 48.0:
+			_spawn_arc_wire(_last_wall_bounce_pos, hit_pos, storm_lv, charge_tier)
+		_last_wall_bounce_pos = hit_pos
+
+	# Volt Aspect Resonance (3+ Pips: +12% speed & +0.15s Focus every 2nd bounce; 6+ Pips: aimed static lance!)
+	var volt_tier := RunManager.get_aspect_tier("volt") if RunManager != null and RunManager.has_method("get_aspect_tier") else 0
+	if volt_tier >= 1 and (_launch_bounce_count % 2 == 0) and is_instance_valid(player):
+		if player.has_method("boost_speed"):
+			player.call("boost_speed", 0.12)
+		if player.has_method("add_focus_energy"):
+			player.call("add_focus_energy", 0.15)
+		if volt_tier >= 2:
+			var lance_dir := n
+			if "velocity" in player:
+				var pv := player.get("velocity") as Vector2
+				if pv.length_squared() > 1.0:
+					lance_dir = pv.normalized()
+			var ldmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.35, maxi(charge_tier, 1))
+			_spawn_spark_bolt(hit_pos + lance_dir * 6.0, lance_dir, ldmg, null, false, Color(0.32, 0.94, 1.0), false, 1, true)
+			VFXManager.spawn_burst(hit_pos, Color(0.32, 0.94, 1.0), 6, 130.0, lance_dir, 50.0)
 
 	# Void Tether: Tight inward micro-pull pulling foes cleanly into bank lines
 	var void_lv := _rune_level("void_tether")
@@ -514,7 +642,7 @@ func _on_wall_bounced(hit_pos: Vector2, normal: Vector2, charge_tier: int, _was_
 				refl_dir = pvel.normalized()
 		_fire_tempest_storm_lances(hit_pos, refl_dir, charge_tier)
 
-	# Zone 2 Active Rune (Rare): Abyssal Resonance -> every 3rd (Lv1) or 2nd (Lv2+) bounce emits 46-52px sonar ring
+	# Active Rune (Rare): Abyssal Resonance -> every 3rd (Lv1) or 2nd (Lv2+) bounce emits 46-52px sonar ring
 	var res_lv := _rune_level("abyssal_resonance")
 	if res_lv > 0:
 		_wall_bounce_sonar_count += 1
@@ -534,15 +662,20 @@ func _on_brake_fired(origin: Vector2, aim_dir: Vector2, charge_tier: int, hero_i
 		_try_skill_parry(parry_lv, charge_tier)
 
 	# 2. Active Rune: Phantom Echo (Vael 1 echo beam +1 bounce Lv.2+; Torin delayed flak aftershock)
+	# Firing through a recent echo wake boosts echo power +20%!
 	var echo_lv := _rune_level("phantom_echo")
 	if echo_lv > 0 and is_instance_valid(player):
+		var prism_extra := RunManager.get_prism_extra_bounces() if RunManager != null and RunManager.has_method("get_prism_extra_bounces") else 0
+		var wake_mult := 1.20 if (_echo_wake_timer > 0.0 and _echo_wake_pos != Vector2.INF and origin.distance_to(_echo_wake_pos) <= 58.0) else 1.0
+		_echo_wake_pos = origin
+		_echo_wake_timer = 1.6
 		var is_vael := (hero_id == "kip")
 		if is_vael and player.has_method("fire_vael_echo_beam"):
-			var power_scale: float = [0.0, 0.38, 0.50, 0.65][clampi(echo_lv, 1, 3)]
-			var extra_bounces: int = 1 if echo_lv >= 2 else 0
+			var power_scale: float = [0.0, 0.38, 0.50, 0.65][clampi(echo_lv, 1, 3)] * wake_mult
+			var extra_bounces: int = (1 if echo_lv >= 2 else 0) + prism_extra
 			player.call("fire_vael_echo_beam", origin, dir, charge_tier, power_scale, extra_bounces, 0.14)
 		else:
-			var flak_scale: float = [0.0, 0.35, 0.48, 0.60][clampi(echo_lv, 1, 3)]
+			var flak_scale: float = [0.0, 0.35, 0.48, 0.60][clampi(echo_lv, 1, 3)] * wake_mult
 			_pending_aftershocks.append({
 				"timer": 0.16,
 				"origin": origin,
@@ -550,10 +683,17 @@ func _on_brake_fired(origin: Vector2, aim_dir: Vector2, charge_tier: int, hero_i
 				"tier": charge_tier,
 				"power_scale": flak_scale,
 			})
+		if wake_mult > 1.01:
+			VFXManager.spawn_damage_number(origin + Vector2(0.0, -22.0), "ECHO +20%!", Color(0.80, 0.66, 1.0), false)
 
 		# Tier-1 Evolution: Astral Lance -> crackling 1.4s Astral Rail Line across the path!
 		if _has_fusion("astral_lance"):
 			_spawn_astral_rail_line(origin, dir, charge_tier, is_vael)
+
+	# 2b. Universal Tidal Crest Hydro-Surge on Brake-Fire (aimed forward 36px pulse)
+	var tidal_lv := _rune_level("tidal_crest")
+	if tidal_lv > 0:
+		_trigger_tidal_splash_at(origin + dir * 24.0, dir, charge_tier, tidal_lv, null)
 
 	# Zone 2 Tier-1 Evolution: Prismatic Undertow -> 3 aimed crystal rebound bolts along shot vector
 	if _has_fusion("prismatic_undertow"):
@@ -586,7 +726,7 @@ func _on_enemy_rammed(enemy_var: Variant, charge_tier: int, killed: bool) -> voi
 	var was_chilled := _is_enemy_chilled(enemy)
 
 	if killed:
-		_handle_enemy_killed(enemy, was_bleeding, false)
+		_handle_enemy_killed(enemy, was_bleeding, false, charge_tier >= 2, was_burning)
 		return
 
 	if not _is_enemy_alive(enemy):
@@ -598,21 +738,27 @@ func _on_enemy_rammed(enemy_var: Variant, charge_tier: int, killed: bool) -> voi
 		if d.length_squared() > 0.001:
 			hit_dir = d.normalized()
 
-	# Tactical Passive: Iron Spurs -> lv stacks of Bleed + crack front shield
+	# Tactical Passive: Iron Spurs OR Abyss Aspect T2 -> crack front shield on Charge T2+ ram
 	var spurs_lv := _passive_level("iron_spurs")
-	if spurs_lv > 0:
-		if enemy.has_method("apply_bleed"):
+	var abyss_t2 := (charge_tier >= 2 and RunManager != null and RunManager.get_aspect_tier("abyss") >= 2)
+	if spurs_lv > 0 or abyss_t2:
+		if spurs_lv > 0 and enemy.has_method("apply_bleed"):
 			enemy.call("apply_bleed", spurs_lv, 4.0)
 		if "has_front_shield" in enemy and bool(enemy.get("has_front_shield")):
 			var cur_crack := float(enemy.get("shield_cracked_timer")) if "shield_cracked_timer" in enemy else 0.0
 			var was_cracked := cur_crack > 0.0
 			enemy.set("shield_cracked_timer", maxf(cur_crack, 2.5))
 			if not was_cracked:
-				VFXManager.spawn_damage_number(enemy.global_position + Vector2(0.0, -18.0), "SPUR CRACK!", Color(1.0, 0.72, 0.28), true)
+				VFXManager.spawn_damage_number(enemy.global_position + Vector2(0.0, -18.0), "SPUR CRACK!" if spurs_lv > 0 else "ABYSS CRACK!", Color(1.0, 0.72, 0.28), true)
 				VFXManager.spawn_burst(enemy.global_position, Color(1.0, 0.72, 0.28), 10, 145.0, hit_dir, 120.0)
 
+	# Crimson Fang Rupture on heavy ram into bleeding foe
+	var crimson_lv := _rune_level("crimson_fang")
+	if crimson_lv > 0 and was_bleeding and _is_enemy_alive(enemy):
+		_try_crimson_rupture(enemy, hit_dir, charge_tier, crimson_lv)
+
 	# Ram hits also trigger active on-hit runes & combos
-	_apply_on_hit_runes_and_evolutions(enemy, hit_dir, charge_tier, was_chilled, was_burning)
+	_apply_on_hit_runes_and_evolutions(enemy, hit_dir, charge_tier, was_chilled, was_burning, charge_tier >= 2, false)
 
 
 func _on_bullet_grazed(bullet_pos: Vector2) -> void:
@@ -644,7 +790,13 @@ func _on_bullet_grazed(bullet_pos: Vector2) -> void:
 # Sustain & Kill Tracking (Vampiric Rune & Blood Chalice)
 # ------------------------------------------------------------------------------
 
-func _handle_enemy_killed(enemy_var: Variant, was_bleeding: bool, was_crit: bool) -> void:
+func _handle_enemy_killed(
+	enemy_var: Variant,
+	was_bleeding: bool,
+	was_crit: bool,
+	was_bank: bool = false,
+	was_burning: bool = false
+) -> void:
 	if not is_instance_valid(enemy_var) or not (enemy_var is Object):
 		return
 	var eid: int = (enemy_var as Object).get_instance_id()
@@ -655,31 +807,46 @@ func _handle_enemy_killed(enemy_var: Variant, was_bleeding: bool, was_crit: bool
 		_counted_kill_ids.clear()
 		_counted_kill_ids[eid] = true
 
-	# 1. Blood Chalice: +1 HP every 28 / 22 / 16 kills
+	var enemy_2d := enemy_var as Node2D if enemy_var is Node2D else null
+	var ember_lv := _rune_level("ember_brand")
+	if ember_lv > 0 and enemy_2d != null and (was_burning or _is_enemy_burning(enemy_2d)):
+		_spawn_cinder_coal(enemy_2d.global_position, ember_lv)
+
+	var crimson_t2 := RunManager != null and RunManager.get_aspect_tier("crimson") >= 2
+
+	# 1. Blood Chalice: +1 HP every 36 / 28 / 22 kills (at full HP grants Overblood next-shot DMG!)
+	var chalice_lv := _passive_level("blood_chalice")
 	var chalice_threshold := RunManager.get_blood_chalice_kill_threshold() if RunManager != null else 0
 	if chalice_threshold > 0:
-		_chalice_kills += 1
+		_chalice_kills += 2 if (crimson_t2 and was_bank) else 1
 		if _chalice_kills >= chalice_threshold:
 			_chalice_kills -= chalice_threshold
 			if is_instance_valid(player):
-				if player.has_method("heal"):
+				var cur_hp := int(player.get("hp")) if "hp" in player else RunManager.current_hp
+				var mx_hp := int(player.get("max_hp")) if "max_hp" in player else RunManager.max_hp
+				if cur_hp >= mx_hp and player.has_method("grant_overblood_charge"):
+					player.call("grant_overblood_charge", chalice_lv)
+				elif player.has_method("heal"):
 					player.call("heal", 1)
-				AudioManager.play_pickup("heal")
-				VFXManager.spawn_damage_number(player.global_position + Vector2(0.0, -24.0), "CHALICE +1 HP", Color(0.96, 0.30, 0.42), true)
-				VFXManager.spawn_burst(player.global_position, Color(0.96, 0.28, 0.40), 12, 135.0, Vector2.ZERO, 360.0)
-				_add_transient_ring(player.global_position, 42.0, Color(0.96, 0.28, 0.40, 0.85), 0.26, false)
+					AudioManager.play_pickup("heal")
+					VFXManager.spawn_damage_number(player.global_position + Vector2(0.0, -24.0), "CHALICE +1 HP", Color(0.96, 0.30, 0.42), true)
+					VFXManager.spawn_burst(player.global_position, Color(0.96, 0.28, 0.40), 12, 135.0, Vector2.ZERO, 360.0)
+					_add_transient_ring(player.global_position, 42.0, Color(0.96, 0.28, 0.40, 0.85), 0.26, false)
 
-	# 2. Vampiric Rune: Bleed or Crit kills build Blood Surge -> 12.0 heals +1 HP
+	# 2. Vampiric Rune: Bleed or Bank-Crit kills build Blood Surge -> 18.0 heals +1 HP & 44px Crimson Pulse
 	var vamp_lv := _rune_level("vampiric_rune")
-	if vamp_lv > 0 and (was_bleeding or was_crit):
+	if vamp_lv > 0 and (was_bleeding or (was_crit and was_bank) or (crimson_t2 and was_bank)):
 		var gain := 1.0 + 0.4 * float(vamp_lv - 1)
+		if crimson_t2 and was_bank:
+			gain += 1.0
 		_add_blood_surge_charge(gain)
 
 
 func _add_blood_surge_charge(amount: float) -> void:
 	if amount <= 0.0:
 		return
-	if _rune_level("vampiric_rune") <= 0 and not _has_fusion("reaper_oath") and not _has_fusion("sirens_chalice") and not _has_fusion("sovereign_of_the_deep"):
+	var vamp_lv := _rune_level("vampiric_rune")
+	if vamp_lv <= 0 and not _has_fusion("reaper_oath") and not _has_fusion("sirens_chalice") and not _has_fusion("sovereign_of_the_deep"):
 		return
 	_vamp_blood_charge += amount
 	while _vamp_blood_charge >= BLOOD_SURGE_COST:
@@ -687,10 +854,12 @@ func _add_blood_surge_charge(amount: float) -> void:
 		if is_instance_valid(player):
 			if player.has_method("heal"):
 				player.call("heal", 1)
+			if vamp_lv > 0 and player.has_method("add_charge_tier"):
+				player.call("add_charge_tier", 1)
 			AudioManager.play_pickup("heal")
-			VFXManager.spawn_damage_number(player.global_position + Vector2(0.0, -26.0), "BLOOD SURGE +1 HP", Color(0.98, 0.18, 0.32), true)
+			VFXManager.spawn_damage_number(player.global_position + Vector2(0.0, -26.0), "BLOOD SURGE +1!", Color(0.98, 0.18, 0.32), true)
 			VFXManager.spawn_burst(player.global_position, Color(0.96, 0.14, 0.28), 16, 155.0, Vector2.ZERO, 360.0)
-			_add_transient_ring(player.global_position, 48.0, Color(0.96, 0.16, 0.30, 0.92), 0.28, false)
+			_add_transient_ring(player.global_position, 44.0, Color(0.96, 0.16, 0.30, 0.92), 0.28, false)
 
 
 # ------------------------------------------------------------------------------
@@ -804,9 +973,14 @@ func _apply_void_tether(center: Vector2, void_lv: int, charge_tier: int) -> void
 
 	_add_transient_ring(center, radius * 0.85, Color(0.66, 0.36, 0.98, 0.78), 0.22, true)
 
-	# Tier-1 Evolution: Abyssal Maul -> Pulled enemies slam into neighbors within 24px for Collision Crush!
-	if has_maul and pulled.size() >= 1:
-		var crush_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * 0.35, maxi(charge_tier, 1))
+	# Void Tether Billiard Clack + Tier-1 Evolution: Abyssal Maul Collision Crush (within 26px)!
+	if pulled.size() >= 2 or (has_maul and pulled.size() >= 1):
+		var clack_ratio: float = [0.0, 0.25, 0.35, 0.45][clampi(void_lv, 1, 3)]
+		if has_maul:
+			clack_ratio += 0.20
+		if RunManager != null and RunManager.get_aspect_tier("abyss") >= 1:
+			clack_ratio *= 1.35
+		var crush_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * clack_ratio, maxi(charge_tier, 1))
 		var all_enemies := tree.get_nodes_in_group("enemies")
 		for e_var in pulled:
 			if not _is_enemy_alive(e_var):
@@ -815,13 +989,11 @@ func _apply_void_tether(center: Vector2, void_lv: int, charge_tier: int) -> void
 			var eid := enemy.get_instance_id()
 			if _crush_cd.has(eid):
 				continue
-			var slammed := false
 			for other_var in all_enemies:
 				if other_var == enemy or not _is_enemy_alive(other_var):
 					continue
 				var other := other_var as Node2D
-				if enemy.global_position.distance_squared_to(other.global_position) <= 24.0 * 24.0:
-					slammed = true
+				if enemy.global_position.distance_squared_to(other.global_position) <= 26.0 * 26.0:
 					_crush_cd[eid] = CRUSH_ENEMY_CD
 					var slam_dir := (enemy.global_position - other.global_position).normalized()
 					if slam_dir.length_squared() < 0.001:
@@ -830,13 +1002,11 @@ func _apply_void_tether(center: Vector2, void_lv: int, charge_tier: int) -> void
 					var res := {}
 					if enemy.has_method("take_hit"):
 						res = enemy.call("take_hit", crush_dmg, slam_dir, "crush", false, 35.0, charge_tier)
-					VFXManager.spawn_burst(enemy.global_position, Color(0.84, 0.24, 0.72), 7, 130.0, Vector2.ZERO, 360.0)
-					VFXManager.spawn_damage_number(enemy.global_position + Vector2(0.0, -18.0), "CRUSH!", Color(0.88, 0.32, 0.76), true)
+					VFXManager.spawn_burst(enemy.global_position, Color(0.84, 0.24, 0.72) if has_maul else Color(0.72, 0.50, 1.0), 7, 130.0, Vector2.ZERO, 360.0)
+					VFXManager.spawn_damage_number(enemy.global_position + Vector2(0.0, -18.0), "CRUSH!" if has_maul else "CLACK!", Color(0.88, 0.32, 0.76) if has_maul else Color(0.76, 0.58, 1.0), true)
 					if bool(res.get("killed", false)):
 						_handle_enemy_killed(enemy, was_bleeding, bool(res.get("crit", false)))
 					break
-			if slammed:
-				continue
 
 
 func _try_hemopyre(enemy: Node2D, hit_dir: Vector2, charge_tier: int) -> void:
@@ -908,6 +1078,8 @@ func _try_frost_shatter(enemy: Node2D, hit_dir: Vector2, charge_tier: int) -> vo
 
 	if bool(res.get("killed", false)):
 		_handle_enemy_killed(enemy, was_bleeding, true)
+		if is_instance_valid(player) and player.has_method("try_refund_launch_shot"):
+			player.call("try_refund_launch_shot")
 
 
 func _try_execute_enemy(enemy: Node2D, hit_dir: Vector2, charge_tier: int, exec_lv: int) -> void:
@@ -933,6 +1105,8 @@ func _try_execute_enemy(enemy: Node2D, hit_dir: Vector2, charge_tier: int, exec_
 
 	if bool(res.get("killed", false)):
 		_handle_enemy_killed(enemy, was_bleeding, true)
+		if is_instance_valid(player) and player.has_method("try_refund_launch_shot"):
+			player.call("try_refund_launch_shot")
 
 	# Tier-1 Evolution: Reaper's Oath -> +4.0 Blood Surge charge & jump 2 Mark stacks to nearest survivor!
 	if _has_fusion("reaper_oath"):
@@ -1204,18 +1378,21 @@ func _trigger_tidal_splash(center_enemy: Node2D, dir: Vector2, charge_tier: int,
 	if _crush_cd.has(key):
 		return
 	_crush_cd[key] = 0.28
-	var pos := center_enemy.global_position
-	var splash_rad := 34.0
+	_trigger_tidal_splash_at(center_enemy.global_position, dir, charge_tier, tidal_lv, center_enemy)
+
+
+func _trigger_tidal_splash_at(pos: Vector2, dir: Vector2, charge_tier: int, tidal_lv: int, exclude_enemy: Node2D = null) -> void:
+	var splash_rad := 36.0
 	var dmg_ratio: float = [0.0, 0.25, 0.35, 0.45][clampi(tidal_lv, 1, 3)]
 	var splash_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * dmg_ratio, maxi(charge_tier, 1))
-	var kb: float = 130.0 if tidal_lv >= 3 else (95.0 if tidal_lv == 2 else 65.0)
+	var kb: float = 135.0 if tidal_lv >= 3 else (100.0 if tidal_lv == 2 else 70.0)
 	_add_transient_ring(pos, splash_rad, Color(0.24, 0.88, 0.98, 0.86), 0.20, false)
 	VFXManager.spawn_burst(pos, Color(0.32, 0.92, 1.0), 6, 125.0, dir, 140.0)
 	var tree := get_tree()
 	if tree == null:
 		return
 	for e_var in tree.get_nodes_in_group("enemies"):
-		if not _is_enemy_alive(e_var) or e_var == center_enemy:
+		if not _is_enemy_alive(e_var) or e_var == exclude_enemy:
 			continue
 		var other := e_var as Node2D
 		if other.global_position.distance_to(pos) <= splash_rad:
@@ -1227,7 +1404,153 @@ func _trigger_tidal_splash(center_enemy: Node2D, dir: Vector2, charge_tier: int,
 			if other.has_method("take_hit"):
 				var res: Dictionary = other.call("take_hit", splash_dmg, hdir, "tide", false, kb, charge_tier, charge_tier >= 2)
 				if bool(res.get("killed", false)):
-					_handle_enemy_killed(other, _is_enemy_bleeding(other), bool(res.get("crit", false)))
+					_handle_enemy_killed(other, _is_enemy_bleeding(other), bool(res.get("crit", false)), charge_tier >= 2, _is_enemy_burning(other))
+
+
+func _try_crimson_rupture(enemy: Node2D, dir: Vector2, charge_tier: int, crimson_lv: int) -> void:
+	var eid := enemy.get_instance_id()
+	if _rupture_cd.has(eid):
+		return
+	var stacks := int(enemy.get("bleed_stacks")) if "bleed_stacks" in enemy else 0
+	if stacks <= 0:
+		return
+	_rupture_cd[eid] = RUPTURE_ENEMY_CD
+	var per_stack: float = [0.0, 0.12, 0.18, 0.24][clampi(crimson_lv, 1, 3)]
+	var rupt_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * per_stack * float(mini(stacks, 6)), maxi(charge_tier, 1))
+	var res := {}
+	if enemy.has_method("take_hit"):
+		res = enemy.call("take_hit", rupt_dmg, dir, "bleed", false, 45.0, charge_tier, charge_tier >= 2)
+	VFXManager.spawn_burst(enemy.global_position, Color(0.95, 0.16, 0.28), 9, 155.0, dir, 120.0)
+	VFXManager.spawn_damage_number(enemy.global_position + Vector2(0.0, -20.0), "RUPTURE!", Color(0.98, 0.24, 0.34), true)
+	if bool(res.get("killed", false)):
+		_handle_enemy_killed(enemy, true, bool(res.get("crit", false)), charge_tier >= 2, _is_enemy_burning(enemy))
+
+
+func _try_cryo_crack(enemy: Node2D, dir: Vector2, charge_tier: int, rime_lv: int) -> void:
+	var eid := enemy.get_instance_id()
+	if _cryo_crack_cd.has(eid):
+		return
+	_cryo_crack_cd[eid] = CRYO_CRACK_ENEMY_CD
+	if is_instance_valid(player) and player.has_method("add_focus_energy"):
+		player.call("add_focus_energy", 0.10)
+	var extra_b := RunManager.get_prism_extra_bounces() if RunManager != null and RunManager.has_method("get_prism_extra_bounces") else 0
+	var dmg_ratio: float = [0.0, 0.32, 0.42, 0.52][clampi(rime_lv, 1, 3)]
+	var shard_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * dmg_ratio, maxi(charge_tier, 1))
+	var sdir := dir.normalized() if dir.length_squared() > 0.001 else Vector2.UP
+	_spawn_spark_bolt(enemy.global_position + sdir * 8.0, sdir, shard_dmg, null, rime_lv >= 3, Color(0.50, 0.94, 1.0), false, 1 + extra_b)
+	VFXManager.spawn_burst(enemy.global_position, Color(0.55, 0.95, 1.0), 6, 120.0, sdir, 50.0)
+
+
+func _spawn_cinder_coal(pos: Vector2, ember_lv: int) -> void:
+	var cpos := _clamp_to_arena(pos, 18.0)
+	var dps := (7.0 + 4.0 * float(ember_lv)) * _status_potency()
+	_cinder_coals.append({
+		"pos": cpos,
+		"timer": 2.5,
+		"max_time": 2.5,
+		"lv": ember_lv,
+		"dps": dps,
+	})
+	while _cinder_coals.size() > MAX_CINDER_COALS:
+		_cinder_coals.pop_front()
+
+
+func _consume_cinder_coal(idx: int) -> void:
+	if idx < 0 or idx >= _cinder_coals.size():
+		return
+	var coal: Dictionary = _cinder_coals[idx]
+	_cinder_coals.remove_at(idx)
+	var pos: Vector2 = coal["pos"]
+	var lv: int = int(coal["lv"])
+	var dps: float = float(coal["dps"]) * (1.0 + [0.0, 0.25, 0.35, 0.45][clampi(lv, 1, 3)])
+	_cinder_superheat_timer = 1.8
+	_add_transient_ring(pos, 32.0, Color(1.0, 0.48, 0.16, 0.9), 0.22, false)
+	VFXManager.spawn_burst(pos, Color(1.0, 0.56, 0.18), 8, 130.0, Vector2.ZERO, 360.0)
+	VFXManager.spawn_damage_number(pos + Vector2(0.0, -16.0), "SUPERHEAT!", Color(1.0, 0.58, 0.20), false)
+	var tree := get_tree()
+	if tree != null:
+		for e_var in tree.get_nodes_in_group("enemies"):
+			if not _is_enemy_alive(e_var):
+				continue
+			var enemy := e_var as Node2D
+			if enemy.global_position.distance_to(pos) <= 32.0 and enemy.has_method("apply_burn"):
+				enemy.call("apply_burn", dps, 3.5)
+
+
+func _plant_maelstrom_beacon(pos: Vector2, dir: Vector2, charge_tier: int, mael_lv: int) -> void:
+	var bpos := _clamp_to_arena(pos, 20.0)
+	for existing in _maelstrom_beacons:
+		if (existing["pos"] as Vector2).distance_to(bpos) <= 44.0:
+			return
+	_maelstrom_beacons.append({
+		"pos": bpos,
+		"dir": dir,
+		"timer": 3.2,
+		"max_time": 3.2,
+		"lv": mael_lv,
+		"tier": maxi(charge_tier, 1),
+		"arm_grace": 0.22,
+	})
+	while _maelstrom_beacons.size() > MAX_MAELSTROM_BEACONS:
+		_maelstrom_beacons.pop_front()
+	VFXManager.spawn_burst(bpos, Color(0.24, 0.92, 0.88), 6, 95.0, Vector2.ZERO, 360.0)
+
+
+func _detonate_maelstrom_beacon(idx: int) -> void:
+	if idx < 0 or idx >= _maelstrom_beacons.size():
+		return
+	var beacon: Dictionary = _maelstrom_beacons[idx]
+	_maelstrom_beacons.remove_at(idx)
+	_trigger_maelstrom_whirlpool(beacon["pos"], beacon["dir"], int(beacon["tier"]), int(beacon["lv"]))
+
+
+func _try_trigger_field_nodes_near(pos: Vector2, radius: float) -> void:
+	for i in range(_cinder_coals.size() - 1, -1, -1):
+		if (pos.distance_to(_cinder_coals[i]["pos"]) <= radius):
+			_consume_cinder_coal(i)
+	for i in range(_maelstrom_beacons.size() - 1, -1, -1):
+		if float(_maelstrom_beacons[i]["arm_grace"]) <= 0.0 and (pos.distance_to(_maelstrom_beacons[i]["pos"]) <= radius):
+			_detonate_maelstrom_beacon(i)
+
+
+func _spawn_arc_wire(a: Vector2, b: Vector2, storm_lv: int, charge_tier: int) -> void:
+	_arc_wires.append({
+		"a": a,
+		"b": b,
+		"timer": 1.8,
+		"max_time": 1.8,
+		"tick_accum": 0.20,
+		"lv": storm_lv,
+		"tier": maxi(charge_tier, 1),
+	})
+	while _arc_wires.size() > 1:
+		_arc_wires.pop_front()
+
+
+func _tick_arc_wire(wire: Dictionary) -> void:
+	var a: Vector2 = wire["a"]
+	var b: Vector2 = wire["b"]
+	var lv: int = int(wire["lv"])
+	var tier: int = int(wire["tier"])
+	var ratio: float = [0.0, 0.30, 0.40, 0.52][clampi(lv, 1, 3)]
+	var dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * ratio, tier)
+	var tree := get_tree()
+	if tree == null:
+		return
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not _is_enemy_alive(e_var):
+			continue
+		var enemy := e_var as Node2D
+		var erad := float(enemy.get("collision_radius")) if enemy.get("collision_radius") != null else 12.0
+		var closest := Geometry2D.get_closest_point_to_segment(enemy.global_position, a, b)
+		if enemy.global_position.distance_to(closest) <= erad + 8.0 and enemy.has_method("take_hit"):
+			var hdir := (enemy.global_position - closest).normalized()
+			if hdir.length_squared() < 0.001:
+				hdir = Vector2.UP
+			var res: Dictionary = enemy.call("take_hit", dmg, hdir, "lightning", false, 35.0, tier, true)
+			_add_lightning_arc(closest, enemy.global_position, Color(0.42, 0.90, 1.0), 0.14, 1.8)
+			if bool(res.get("killed", false)):
+				_handle_enemy_killed(enemy, _is_enemy_bleeding(enemy), bool(res.get("crit", false)), true, _is_enemy_burning(enemy))
 
 
 func _trigger_maelstrom_whirlpool(center: Vector2, shot_dir: Vector2, charge_tier: int, mael_lv: int) -> void:
@@ -1242,7 +1565,7 @@ func _trigger_maelstrom_whirlpool(center: Vector2, shot_dir: Vector2, charge_tie
 	var tree := get_tree()
 	if tree == null:
 		return
-	var tick_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * (0.28 + 0.08 * float(mael_lv)), maxi(charge_tier, 1))
+	var tick_dmg := RunManager.get_weapon_damage(_hero_base_weapon_damage() * [0.0, 0.38, 0.48, 0.60][clampi(mael_lv, 1, 3)], maxi(charge_tier, 1))
 	for e_var in tree.get_nodes_in_group("enemies"):
 		if not _is_enemy_alive(e_var):
 			continue
@@ -1250,10 +1573,10 @@ func _trigger_maelstrom_whirlpool(center: Vector2, shot_dir: Vector2, charge_tie
 		if enemy.global_position.distance_to(center) <= rad:
 			if not _is_enemy_boss(enemy) and enemy.has_method("apply_pull"):
 				enemy.call("apply_pull", center, pull_force)
-			if mael_lv >= 2 and enemy.has_method("take_hit"):
-				var res: Dictionary = enemy.call("take_hit", tick_dmg, (center - enemy.global_position).normalized(), "whirlpool", false, 20.0, charge_tier, true)
+			if enemy.has_method("take_hit"):
+				var res: Dictionary = enemy.call("take_hit", tick_dmg, (center - enemy.global_position).normalized(), "whirlpool", false, 28.0, charge_tier, true)
 				if bool(res.get("killed", false)):
-					_handle_enemy_killed(enemy, _is_enemy_bleeding(enemy), bool(res.get("crit", false)))
+					_handle_enemy_killed(enemy, _is_enemy_bleeding(enemy), bool(res.get("crit", false)), true, _is_enemy_burning(enemy))
 
 	# Leviathan Maelstrom Apex: fire aimed Monsoon lance along shot_dir through Soaked targets
 	if _has_fusion("leviathan_maelstrom"):
@@ -1286,6 +1609,7 @@ func _trigger_abyssal_sonar(center: Vector2, charge_tier: int, res_lv: int) -> v
 			else:
 				b.queue_free()
 	var has_chalice := _has_fusion("sirens_chalice")
+	var pinged_mark := false
 	for e_var in tree.get_nodes_in_group("enemies"):
 		if not _is_enemy_alive(e_var):
 			continue
@@ -1293,11 +1617,14 @@ func _trigger_abyssal_sonar(center: Vector2, charge_tier: int, res_lv: int) -> v
 		if enemy.global_position.distance_to(center) <= rad:
 			var soaked := _is_enemy_soaked(enemy)
 			var bleeding := _is_enemy_bleeding(enemy)
-			var d := sonar_dmg * (1.8 if soaked else 1.0)
+			var d := sonar_dmg * (1.6 if soaked else 1.0)
+			if res_lv >= 2 and not pinged_mark and enemy.has_method("apply_mark"):
+				pinged_mark = true
+				enemy.call("apply_mark", 1, 5.0)
 			if enemy.has_method("take_hit"):
 				var res: Dictionary = enemy.call("take_hit", d, (enemy.global_position - center).normalized(), "sonar", false, 60.0, charge_tier, true)
 				if bool(res.get("killed", false)):
-					_handle_enemy_killed(enemy, bleeding, bool(res.get("crit", false)))
+					_handle_enemy_killed(enemy, bleeding, bool(res.get("crit", false)), true, _is_enemy_burning(enemy))
 			if has_chalice and (soaked or bleeding):
 				_add_blood_surge_charge(1.8)
 
@@ -1410,7 +1737,8 @@ func _spawn_spark_bolt(
 	pierce_one: bool = false,
 	tint: Color = Color(0.35, 0.92, 1.0),
 	is_soul_reaper: bool = false,
-	wall_bounces: int = 0
+	wall_bounces: int = 0,
+	force_bank_shot: bool = false
 ) -> void:
 	if not is_instance_valid(entities_root):
 		return
@@ -1425,7 +1753,7 @@ func _spawn_spark_bolt(
 	bolt.global_position = origin
 	entities_root.add_child(bolt)
 	if bolt.has_method("setup"):
-		bolt.call("setup", dir, damage, homing_target, 560.0, 1 if pierce_one else 0, tint, wall_bounces)
+		bolt.call("setup", dir, damage, homing_target, 560.0, 1 if pierce_one else 0, tint, wall_bounces, force_bank_shot)
 	if is_soul_reaper and bolt.has_signal("body_entered"):
 		bolt.connect("body_entered", _on_soul_reaper_bolt_hit.bind(bolt.get_instance_id()))
 
@@ -1536,10 +1864,52 @@ func _add_transient_ring(pos: Vector2, max_radius: float, color: Color, duration
 
 
 func draw_effects(canvas: Node2D) -> void:
+	_draw_arc_wires(canvas)
+	_draw_cinder_coals(canvas)
+	_draw_maelstrom_beacons(canvas)
 	_draw_astral_lines(canvas)
 	_draw_eclipse_core(canvas)
 	_draw_lightning_arcs(canvas)
 	_draw_transient_rings(canvas)
+
+
+func _draw_arc_wires(canvas: Node2D) -> void:
+	for wire in _arc_wires:
+		var a: Vector2 = wire["a"]
+		var b: Vector2 = wire["b"]
+		var fade := clampf(float(wire["timer"]) / maxf(float(wire["max_time"]), 0.01), 0.0, 1.0)
+		var jagged := _build_jagged_lightning(a, b)
+		canvas.draw_line(a, b, Color(0.28, 0.84, 1.0, 0.25 * fade), 5.0)
+		canvas.draw_polyline(jagged, Color(0.45, 0.94, 1.0, 0.85 * fade), 2.0)
+		canvas.draw_circle(a, 4.0, Color(0.55, 0.98, 1.0, 0.9 * fade))
+		canvas.draw_circle(b, 4.0, Color(0.55, 0.98, 1.0, 0.9 * fade))
+
+
+func _draw_cinder_coals(canvas: Node2D) -> void:
+	for coal in _cinder_coals:
+		var pos: Vector2 = coal["pos"]
+		var fade := clampf(float(coal["timer"]) / maxf(float(coal["max_time"]), 0.01), 0.0, 1.0)
+		var pulse := 0.85 + 0.15 * sin(float(coal["timer"]) * 12.0)
+		canvas.draw_circle(pos, 8.5 * pulse, Color(1.0, 0.40, 0.10, 0.35 * fade))
+		canvas.draw_rect(Rect2(pos.x - 3.5, pos.y - 3.5, 7.0, 7.0), Color(1.0, 0.56, 0.16, 0.92 * fade))
+		canvas.draw_rect(Rect2(pos.x - 1.5, pos.y - 1.5, 3.0, 3.0), Color(1.0, 0.92, 0.52, fade))
+
+
+func _draw_maelstrom_beacons(canvas: Node2D) -> void:
+	for beacon in _maelstrom_beacons:
+		var pos: Vector2 = beacon["pos"]
+		var fade := clampf(float(beacon["timer"]) / maxf(float(beacon["max_time"]), 0.01), 0.0, 1.0)
+		var ang := float(beacon["timer"]) * 4.5
+		var r := 9.0
+		var pts := PackedVector2Array([
+			pos + Vector2.from_angle(ang) * r,
+			pos + Vector2.from_angle(ang + PI * 0.5) * r,
+			pos + Vector2.from_angle(ang + PI) * r,
+			pos + Vector2.from_angle(ang + PI * 1.5) * r,
+		])
+		canvas.draw_arc(pos, 13.0, 0.0, TAU, 16, Color(0.24, 0.92, 0.88, 0.55 * fade), 1.4)
+		canvas.draw_colored_polygon(pts, Color(0.22, 0.88, 0.92, 0.88 * fade))
+		canvas.draw_circle(pos, 2.5, Color(1.0, 0.92, 0.52, fade))
 
 
 func _draw_lightning_arcs(canvas: Node2D) -> void:

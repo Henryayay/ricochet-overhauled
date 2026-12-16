@@ -491,6 +491,23 @@ func is_calcified() -> bool:
 	return calcify_timer > 0.0
 
 
+func count_active_statuses() -> int:
+	var cnt := 0
+	if bleed_timer > 0.0 and bleed_stacks > 0:
+		cnt += 1
+	if burn_timer > 0.0 and burn_dps > 0.0:
+		cnt += 1
+	if chill_timer > 0.0:
+		cnt += 1
+	if soak_timer > 0.0:
+		cnt += 1
+	if calcify_timer > 0.0:
+		cnt += 1
+	if mark_timer > 0.0 and mark_stacks > 0:
+		cnt += 1
+	return cnt
+
+
 func apply_soak(duration: float = 4.5) -> void:
 	if _is_dead:
 		return
@@ -509,14 +526,19 @@ func _trigger_wall_slam_crush(kb_speed: float) -> void:
 		return
 	var seal_lv := RunManager.get_rune_level("sandstone_seal") if RunManager != null and RunManager.has_method("get_rune_level") else 0
 	var mason_bonus := MetaManager.get_wall_slam_bonus() if MetaManager != null and MetaManager.has_method("get_wall_slam_bonus") else 0.0
-	if seal_lv <= 0 and mason_bonus <= 0.0 and not (RunManager != null and RunManager.has_fusion("riptide_crusher")) and not (RunManager != null and RunManager.has_fusion("crystalline_tomb")):
+	var abyss_tier := RunManager.get_aspect_tier("abyss") if RunManager != null and RunManager.has_method("get_aspect_tier") else 0
+	if seal_lv <= 0 and mason_bonus <= 0.0 and abyss_tier <= 0 and not (RunManager != null and RunManager.has_fusion("riptide_crusher")) and not (RunManager != null and RunManager.has_fusion("crystalline_tomb")):
 		return
-	var crush_mult := 0.25 if seal_lv == 1 else (0.40 if seal_lv == 2 else (0.55 if seal_lv >= 3 else 0.0))
+	var crush_mult: float = [0.0, 0.30, 0.48, 0.68][clampi(seal_lv, 0, 3)]
+	if abyss_tier >= 1:
+		crush_mult += RunManager.get_abyss_slam_bonus()
 	if RunManager != null and RunManager.has_fusion("riptide_crusher") and soak_timer > 0.0:
 		crush_mult += 1.4
 	var base_slam := maxf(16.0, kb_speed * 0.14) * (1.0 + crush_mult + mason_bonus)
 	if seal_lv >= 3 and not is_boss:
 		apply_stun(0.6)
+	elif abyss_tier >= 1 and not is_boss:
+		apply_stun(0.35)
 	take_hit(base_slam, Vector2.ZERO, "wall_slam", true, 0.0, 1, true)
 	if not _is_dead and RunManager != null and RunManager.has_fusion("crystalline_tomb") and chill_timer > 0.0 and calcify_timer > 0.0:
 		var tree := get_tree()
@@ -567,6 +589,8 @@ func _apply_status_tick_damage(dmg: float, col: Color, source_type: String) -> v
 		actual *= (1.0 + brittle_amp)
 	if mark_stacks > 0:
 		actual *= (1.0 + 0.12 * float(mark_stacks))
+	if count_active_statuses() >= 2 and RunManager != null and RunManager.has_method("get_crimson_multi_status_bonus"):
+		actual *= (1.0 + float(RunManager.call("get_crimson_multi_status_bonus")))
 	hp = maxf(0.0, hp - actual)
 	if VFXManager != null:
 		if VFXManager.has_method("spawn_damage_number"):
@@ -702,7 +726,7 @@ func take_hit(
 	is_bank_shot: bool = false
 ) -> Dictionary:
 	if _is_dead:
-		return {"blocked": false, "crit": false, "killed": false, "actual_damage": 0.0}
+		return {"blocked": false, "crit": false, "killed": false, "actual_damage": 0.0, "is_bank_shot": is_bank_shot}
 
 	var incoming_dir := hit_dir
 	if incoming_dir.length_squared() < 0.0001:
@@ -750,6 +774,8 @@ func take_hit(
 					p_gain *= 1.55
 				if MetaManager != null and MetaManager.has_method("get_posture_break_bonus"):
 					p_gain *= (1.0 + float(MetaManager.call("get_posture_break_bonus")))
+				if charge_tier >= 2 and RunManager != null and RunManager.has_method("get_aspect_tier") and int(RunManager.call("get_aspect_tier", "abyss")) >= 2:
+					p_gain *= 1.35
 				boss_posture_damage += p_gain
 				if boss_posture_damage >= boss_posture_max:
 					boss_posture_damage = 0.0
@@ -869,6 +895,12 @@ func take_hit(
 		if is_elem or (tidal_lv > 0 and source_type == "weapon"):
 			mult *= (1.30 if tidal_lv >= 3 else 1.25)
 
+	# Crimson Aspect Resonance (3+/6+ Pips): +18%/+30% on status hits & crits against foes with 2+ statuses
+	if count_active_statuses() >= 2 and RunManager != null and RunManager.has_method("get_crimson_multi_status_bonus"):
+		var crimson_bonus := float(RunManager.call("get_crimson_multi_status_bonus"))
+		if crimson_bonus > 0.0 and (source_type != "weapon" or is_bank_shot):
+			mult *= (1.0 + crimson_bonus)
+
 	# Boss Aegis Prism ward (reduces non-weakspot direct damage while tethered relay crystals stand)
 	if is_boss and boss_aegis_shield_mult < 0.99 and not is_crit:
 		mult *= boss_aegis_shield_mult
@@ -889,9 +921,10 @@ func take_hit(
 		if not is_crit:
 			var bank_crit_prob := 0.55 + total_crit_chance
 			var overflow_dmg := maxf(0.0, bank_crit_prob - 1.0) * 0.85
+			var prism_crit_bonus := float(RunManager.call("get_prism_bank_crit_bonus")) if RunManager != null and RunManager.has_method("get_prism_bank_crit_bonus") else 0.0
 			if randf() < minf(bank_crit_prob, 1.0):
 				is_crit = true
-				mult *= (1.65 + total_crit_dmg_bonus + acute_dmg + overflow_dmg)
+				mult *= (1.65 + total_crit_dmg_bonus + acute_dmg + prism_crit_bonus + overflow_dmg)
 		elif acute_dmg > 0.0:
 			mult *= (1.0 + acute_dmg * 0.5)
 
@@ -935,9 +968,9 @@ func take_hit(
 	if hp <= 0.0:
 		var was_bank_kill := is_bank_shot or (charge_tier >= 1) or is_crit
 		_die(was_bank_kill, incoming_dir)
-		return {"blocked": false, "crit": is_crit, "killed": true, "actual_damage": actual_damage}
+		return {"blocked": false, "crit": is_crit, "killed": true, "actual_damage": actual_damage, "is_bank_shot": is_bank_shot}
 
-	return {"blocked": false, "crit": is_crit, "killed": false, "actual_damage": actual_damage}
+	return {"blocked": false, "crit": is_crit, "killed": false, "actual_damage": actual_damage, "is_bank_shot": is_bank_shot}
 
 
 func _on_damaged(_actual_damage: float, _is_crit: bool, _source_type: String) -> void:
@@ -1007,7 +1040,7 @@ func apply_pull(center: Vector2, strength: float) -> void:
 
 func apply_shatter_detonate(damage: float) -> Dictionary:
 	if _is_dead:
-		return {"blocked": false, "crit": false, "killed": false, "actual_damage": 0.0}
+		return {"blocked": false, "crit": false, "killed": false, "actual_damage": 0.0, "is_bank_shot": false}
 	var was_chilled := chill_timer > 0.0
 	var final_dmg := damage * 3.0 if was_chilled else damage
 	if was_chilled:
@@ -1150,7 +1183,7 @@ func _spawn_loot() -> void:
 	# Relic shards (~60% tighter curve; depth adds +6%/floor)
 	if shard_value > 0:
 		var depth_bonus := int(round(float(shard_value) * (1.0 + float(maxi(wave_number - 1, 0)) * 0.06)))
-		if soak_timer > 0.0 and RunManager != null and RunManager.has_method("get_passive_level"):
+		if count_active_statuses() >= 1 and RunManager != null and RunManager.has_method("get_passive_level"):
 			var dl_lv := int(RunManager.call("get_passive_level", "dredgers_luck"))
 			if dl_lv > 0:
 				depth_bonus = maxi(depth_bonus + 1, int(round(float(depth_bonus) * (1.0 + [0.0, 0.15, 0.25, 0.35][clampi(dl_lv, 0, 3)]))))
@@ -1184,9 +1217,12 @@ func _spawn_loot() -> void:
 		if MetaManager != null and MetaManager.has_method("get_elite_blueprint_chance"):
 			elite_bp_chance = float(MetaManager.call("get_elite_blueprint_chance"))
 		if RunManager != null and RunManager.has_method("get_passive_level") and int(RunManager.call("get_passive_level", "dredgers_luck")) >= 3:
-			elite_bp_chance += 0.15
+			elite_bp_chance += 0.12
 		if elite_bp_chance > 0.0 and randf() <= elite_bp_chance:
 			bp_drop = 1
+		if RunManager != null and RunManager.has_method("try_grant_elite_reroll") and bool(RunManager.call("try_grant_elite_reroll")):
+			if VFXManager != null and VFXManager.has_method("spawn_damage_number"):
+				VFXManager.spawn_damage_number(global_position + Vector2(0.0, -42.0), "+1 REROLL!", Color(0.55, 0.92, 1.0), true)
 	if bp_drop > 0 and RunManager != null and RunManager.has_method("add_run_blueprints"):
 		RunManager.call("add_run_blueprints", bp_drop)
 		if VFXManager != null and VFXManager.has_method("spawn_damage_number"):

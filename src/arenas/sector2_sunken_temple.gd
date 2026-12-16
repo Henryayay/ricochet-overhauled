@@ -10,17 +10,38 @@ const CHAMFER_SIZE := 34.0
 const WALL_THICKNESS := 48.0
 const SPRITE_LIBRARY_PATH := "res://src/resources/sprite_library.gd"
 
-# Aqueduct water channels matching the Dragon-Spout Sunken Temple courtyard layout
-const WATER_RECTS: Array[Rect2] = [
-	Rect2(166.0, 48.0, 28.0, 178.0),   # North Dragon-Spout Feeder Canal
-	Rect2(60.0, 128.0, 240.0, 24.0),   # Upper Horizontal Sluice Crossing
-	Rect2(26.0, 236.0, 24.0, 212.0),   # West Recessed Drainage Channel
-	Rect2(310.0, 236.0, 24.0, 212.0),  # East Recessed Drainage Channel
-	Rect2(166.0, 412.0, 28.0, 178.0),  # South Sluice Spillway
+# Aqueduct water channels aligned pixel-for-pixel with bg_sector2_arena.png!
+const LEFT_CANAL_PTS: Array[Vector2] = [
+	Vector2(130.0, 72.0),
+	Vector2(130.0, 114.0),
+	Vector2(84.0, 162.0),
+	Vector2(84.0, 476.0),
+	Vector2(130.0, 524.0),
+	Vector2(130.0, 588.0),
 ]
-const BAGUA_POOL_CENTER := Vector2(180.0, 320.0)
-const BAGUA_POOL_INNER_R := 32.0
-const BAGUA_POOL_OUTER_R := 58.0
+const RIGHT_CANAL_PTS: Array[Vector2] = [
+	Vector2(230.0, 72.0),
+	Vector2(230.0, 114.0),
+	Vector2(276.0, 162.0),
+	Vector2(276.0, 476.0),
+	Vector2(230.0, 524.0),
+	Vector2(230.0, 588.0),
+]
+const CANAL_HALF_W := 14.0
+const MID_SLUICE_L_A := Vector2(84.0, 312.0)
+const MID_SLUICE_L_B := Vector2(132.0, 312.0)
+const MID_SLUICE_R_A := Vector2(228.0, 312.0)
+const MID_SLUICE_R_B := Vector2(276.0, 312.0)
+const SLUICE_HALF_W := 12.0
+const BAGUA_POOL_CENTER := Vector2(180.0, 312.0)
+const BAGUA_POOL_INNER_R := 30.0
+const BAGUA_POOL_OUTER_R := 55.0
+
+const BAGUA_COOLDOWN := 3.5
+const SURGE_CYCLE_PERIOD := 12.0
+const SURGE_CALM_END := 8.0
+const SURGE_TELEGRAPH_END := 10.4
+const SURGE_PUSH_CD := 0.60
 
 var _wall_body: StaticBody2D = null
 var _bumpers_root: Node2D = null
@@ -33,6 +54,10 @@ var _arena_poly: PackedVector2Array = PackedVector2Array()
 var _wall_flashes: Array[Dictionary] = []
 var _floor_scorches: Array[Dictionary] = []
 var _anim_time: float = 0.0
+var _bagua_cd: float = 0.0
+var _bagua_flash_timer: float = 0.0
+var _surge_timer: float = 0.0
+var _surge_hit_cd: Dictionary = {}
 var _fx_redraw_accum: float = 0.0
 var _decal_redraw_accum: float = 0.0
 var _decal_layer: _ArenaDecalLayer = null
@@ -158,6 +183,17 @@ func _build_walls() -> void:
 
 func _process(delta: float) -> void:
 	_anim_time += delta
+	if _bagua_cd > 0.0:
+		_bagua_cd = maxf(0.0, _bagua_cd - delta)
+	if _bagua_flash_timer > 0.0:
+		_bagua_flash_timer = maxf(0.0, _bagua_flash_timer - delta)
+
+	if RunManager != null and RunManager.is_run_active:
+		_surge_timer = fmod(_surge_timer + delta, SURGE_CYCLE_PERIOD)
+		_decay_surge_cds(delta)
+		if get_tidal_surge_state() == "surging":
+			_process_tidal_surge_enemies()
+
 	for i in range(_wall_flashes.size() - 1, -1, -1):
 		var f: Dictionary = _wall_flashes[i]
 		f["life"] = float(f["life"]) - delta
@@ -195,13 +231,152 @@ func _process(delta: float) -> void:
 			_fx_layer.queue_redraw()
 
 
+func _decay_surge_cds(dt: float) -> void:
+	if _surge_hit_cd.is_empty():
+		return
+	var expired: Array = []
+	for k in _surge_hit_cd.keys():
+		var rem: float = float(_surge_hit_cd[k]) - dt
+		if rem <= 0.0:
+			expired.append(k)
+		else:
+			_surge_hit_cd[k] = rem
+	for k in expired:
+		_surge_hit_cd.erase(k)
+
+
+func _canal_closest_info(lp: Vector2, pts: Array[Vector2]) -> Dictionary:
+	var best_d := INF
+	var best_dir := Vector2.DOWN
+	var best_t := 0.0
+	var total_len := 0.0
+	var seg_lens: Array[float] = []
+	for i in range(pts.size() - 1):
+		var sl := pts[i].distance_to(pts[i + 1])
+		seg_lens.append(sl)
+		total_len += sl
+	var accum := 0.0
+	for i in range(pts.size() - 1):
+		var a := pts[i]
+		var b := pts[i + 1]
+		var sl := seg_lens[i]
+		var c := Geometry2D.get_closest_point_to_segment(lp, a, b)
+		var d := lp.distance_to(c)
+		if d < best_d:
+			best_d = d
+			best_dir = (b - a).normalized() if sl > 0.01 else Vector2.DOWN
+			best_t = (accum + a.distance_to(c)) / maxf(total_len, 1.0)
+		accum += sl
+	return {"dist": best_d, "dir": best_dir, "t": best_t}
+
+
 func is_point_in_water(world_pos: Vector2) -> bool:
 	var lp := to_local(world_pos)
-	for rect in WATER_RECTS:
-		if rect.has_point(lp):
-			return true
+	if float(_canal_closest_info(lp, LEFT_CANAL_PTS)["dist"]) <= CANAL_HALF_W:
+		return true
+	if float(_canal_closest_info(lp, RIGHT_CANAL_PTS)["dist"]) <= CANAL_HALF_W:
+		return true
+	if lp.distance_to(Geometry2D.get_closest_point_to_segment(lp, MID_SLUICE_L_A, MID_SLUICE_L_B)) <= SLUICE_HALF_W:
+		return true
+	if lp.distance_to(Geometry2D.get_closest_point_to_segment(lp, MID_SLUICE_R_A, MID_SLUICE_R_B)) <= SLUICE_HALF_W:
+		return true
 	var d := lp.distance_to(BAGUA_POOL_CENTER)
 	return d >= BAGUA_POOL_INNER_R and d <= BAGUA_POOL_OUTER_R
+
+
+func get_water_flow_vector(world_pos: Vector2) -> Vector2:
+	var lp := to_local(world_pos)
+	var l_info := _canal_closest_info(lp, LEFT_CANAL_PTS)
+	var r_info := _canal_closest_info(lp, RIGHT_CANAL_PTS)
+	if float(l_info["dist"]) <= CANAL_HALF_W:
+		return l_info["dir"]
+	if float(r_info["dist"]) <= CANAL_HALF_W:
+		return r_info["dir"]
+	if lp.distance_to(Geometry2D.get_closest_point_to_segment(lp, MID_SLUICE_L_A, MID_SLUICE_L_B)) <= SLUICE_HALF_W:
+		return Vector2.RIGHT
+	if lp.distance_to(Geometry2D.get_closest_point_to_segment(lp, MID_SLUICE_R_A, MID_SLUICE_R_B)) <= SLUICE_HALF_W:
+		return Vector2.LEFT
+	var d := lp.distance_to(BAGUA_POOL_CENTER)
+	if d >= BAGUA_POOL_INNER_R and d <= BAGUA_POOL_OUTER_R:
+		var radial := (lp - BAGUA_POOL_CENTER).normalized()
+		return Vector2(-radial.y, radial.x)
+	return Vector2.ZERO
+
+
+func is_point_on_bagua_pad(world_pos: Vector2) -> bool:
+	var lp := to_local(world_pos)
+	return lp.distance_to(BAGUA_POOL_CENTER) <= BAGUA_POOL_INNER_R
+
+
+func is_bagua_ready() -> bool:
+	return _bagua_cd <= 0.0
+
+
+func consume_bagua_resonance() -> bool:
+	if _bagua_cd > 0.0:
+		return false
+	_bagua_cd = BAGUA_COOLDOWN
+	_bagua_flash_timer = 0.45
+	if _fx_layer != null:
+		_fx_layer.queue_redraw()
+	return true
+
+
+func get_tidal_surge_state() -> String:
+	if _surge_timer < SURGE_CALM_END:
+		return "calm"
+	if _surge_timer < SURGE_TELEGRAPH_END:
+		return "telegraph"
+	return "surging"
+
+
+func get_tidal_surge_progress() -> float:
+	if _surge_timer < SURGE_TELEGRAPH_END:
+		return 0.0
+	return clampf((_surge_timer - SURGE_TELEGRAPH_END) / maxf(SURGE_CYCLE_PERIOD - SURGE_TELEGRAPH_END, 0.01), 0.0, 1.0)
+
+
+func is_point_in_tidal_surge(world_pos: Vector2) -> bool:
+	if get_tidal_surge_state() != "surging":
+		return false
+	var wave_t := get_tidal_surge_progress()
+	var lp := to_local(world_pos)
+	for pts in [LEFT_CANAL_PTS, RIGHT_CANAL_PTS]:
+		var info := _canal_closest_info(lp, pts)
+		if float(info["dist"]) <= CANAL_HALF_W + 4.0 and absf(float(info["t"]) - wave_t) <= 0.14:
+			return true
+	return false
+
+
+func _process_tidal_surge_enemies() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var wave_t := get_tidal_surge_progress()
+	for e_var in tree.get_nodes_in_group("enemies"):
+		if not is_instance_valid(e_var) or not (e_var is Node2D):
+			continue
+		if "_is_dead" in e_var and bool(e_var.get("_is_dead")):
+			continue
+		var enemy := e_var as Node2D
+		var eid := enemy.get_instance_id()
+		if _surge_hit_cd.has(eid):
+			continue
+		var lp := to_local(enemy.global_position)
+		for pts in [LEFT_CANAL_PTS, RIGHT_CANAL_PTS]:
+			var info := _canal_closest_info(lp, pts)
+			if float(info["dist"]) <= CANAL_HALF_W + 6.0 and absf(float(info["t"]) - wave_t) <= 0.14:
+				_surge_hit_cd[eid] = SURGE_PUSH_CD
+				var flow_dir: Vector2 = info["dir"]
+				if enemy.has_method("apply_soak"):
+					enemy.call("apply_soak", 5.0)
+				if enemy.has_method("take_hit"):
+					var hero := DataRegistry.get_hero(RunManager.current_hero_id)
+					var dmg := RunManager.get_weapon_damage(hero.base_weapon_damage * 0.25 if hero != null else 12.0, 1)
+					enemy.call("take_hit", dmg, flow_dir, "tide", false, 185.0, 1, false)
+				if VFXManager != null:
+					VFXManager.spawn_burst(enemy.global_position, Color(0.32, 0.96, 0.94), 6, 125.0, flow_dir, 90.0)
+				break
 
 
 func is_point_inside_arena(world_pos: Vector2, margin: float = 0.0) -> bool:
@@ -341,6 +516,10 @@ func clear_floor_props() -> void:
 	_layout_bumper_positions.clear()
 	_cursed_altar_pos = Vector2(-999.0, -999.0)
 	_blood_moon_active = false
+	_bagua_cd = 0.0
+	_bagua_flash_timer = 0.0
+	_surge_timer = 0.0
+	_surge_hit_cd.clear()
 	_floor_scorches.clear()
 	if _layout_bumpers_root != null:
 		for child in _layout_bumpers_root.get_children():
@@ -517,36 +696,120 @@ func _draw_decals(canvas: Node2D) -> void:
 		canvas.draw_arc(pos, r * 1.15, 0.0, TAU, 16, Color(0.55, 0.96, 0.94, 0.22 * fa), 1.0)
 
 
+func _sample_polyline(pts: Array[Vector2], t: float) -> Dictionary:
+	var total_len := 0.0
+	var seg_lens: Array[float] = []
+	for i in range(pts.size() - 1):
+		var sl := pts[i].distance_to(pts[i + 1])
+		seg_lens.append(sl)
+		total_len += sl
+	var target_d := clampf(t, 0.0, 1.0) * total_len
+	var accum := 0.0
+	for i in range(pts.size() - 1):
+		var sl := seg_lens[i]
+		if accum + sl >= target_d or i == pts.size() - 2:
+			var frac := clampf((target_d - accum) / maxf(sl, 0.001), 0.0, 1.0)
+			var pos := pts[i].lerp(pts[i + 1], frac)
+			var dir := (pts[i + 1] - pts[i]).normalized() if sl > 0.01 else Vector2.DOWN
+			return {"pos": pos, "dir": dir}
+		accum += sl
+	return {"pos": pts[0], "dir": Vector2.DOWN}
+
+
 func _draw_dynamic_fx(canvas: Node2D) -> void:
-	# 1. Delicate animated water shimmer ripples strictly aligned with bg_sector2_arena.png's painted canals!
-	var canal_paths: Array[Array] = [
-		[Vector2(130.0, 82.0), Vector2(130.0, 114.0), Vector2(84.0, 162.0), Vector2(84.0, 476.0), Vector2(130.0, 524.0), Vector2(130.0, 588.0)],
-		[Vector2(230.0, 82.0), Vector2(230.0, 114.0), Vector2(276.0, 162.0), Vector2(276.0, 476.0), Vector2(230.0, 524.0), Vector2(230.0, 588.0)],
-	]
-	for path_pts in canal_paths:
-		var seg_phase := fmod(_anim_time * 32.0, 44.0)
+	var surge_state := get_tidal_surge_state()
+	var is_tele := surge_state == "telegraph"
+	var is_surge := surge_state == "surging"
+
+	# 1. Glowing Express-Lane Canal Rims & Animated Downstream Flow Chevrons
+	var rim_col := Color(0.28, 0.96, 0.92, 0.24 if not is_tele else (0.35 + 0.25 * absf(sin(_anim_time * 10.0))))
+	if is_surge:
+		rim_col = Color(0.42, 1.0, 0.98, 0.45)
+	for path_pts in [LEFT_CANAL_PTS, RIGHT_CANAL_PTS]:
+		var p_arr := PackedVector2Array(path_pts)
+		canvas.draw_polyline(p_arr, rim_col, 2.2)
+		var flow_spd := 62.0 if is_tele else (92.0 if is_surge else 36.0)
+		var seg_phase := fmod(_anim_time * flow_spd, 42.0)
+		var chev_col := Color(1.0, 0.84, 0.34, 0.72) if is_tele else Color(0.68, 0.98, 0.96, 0.56 if not is_surge else 0.82)
 		for s_idx in range(path_pts.size() - 1):
 			var p0: Vector2 = path_pts[s_idx]
 			var p1: Vector2 = path_pts[s_idx + 1]
 			var seg_len := p0.distance_to(p1)
-			if seg_len < 4.0:
+			if seg_len < 6.0:
 				continue
 			var dir := (p1 - p0) / seg_len
+			var perp := Vector2(-dir.y, dir.x)
 			var d := seg_phase
 			while d < seg_len - 4.0:
 				var sp := p0 + dir * d
-				canvas.draw_line(sp, sp + dir * 5.0, Color(0.72, 0.98, 0.96, 0.34), 1.3)
-				d += 44.0
+				# Crisp directional chevron pointing downstream!
+				var tip := sp + dir * 4.5
+				canvas.draw_line(sp - dir * 2.0 + perp * 4.5, tip, chev_col, 1.6)
+				canvas.draw_line(sp - dir * 2.0 - perp * 4.5, tip, chev_col, 1.6)
+				d += 42.0
 
-	# Subtle animated foam rings at the two dragon spout waterfalls
+	# Cross-sluice inward flow hints
+	for pair in [[MID_SLUICE_L_A, MID_SLUICE_L_B], [MID_SLUICE_R_B, MID_SLUICE_R_A]]:
+		var a: Vector2 = pair[0]
+		var b: Vector2 = pair[1]
+		var dir := (b - a).normalized()
+		var perp := Vector2(-dir.y, dir.x)
+		var d := fmod(_anim_time * 28.0, 22.0) + 10.0
+		while d < a.distance_to(b) - 4.0:
+			var sp := a + dir * d
+			canvas.draw_line(sp - dir * 1.8 + perp * 3.5, sp + dir * 3.2, Color(0.65, 0.98, 0.96, 0.42), 1.3)
+			canvas.draw_line(sp - dir * 1.8 - perp * 3.5, sp + dir * 3.2, Color(0.65, 0.98, 0.96, 0.42), 1.3)
+			d += 22.0
+
+	# Twin Dragon Spout Waterfall Foam + Telegraph / Active Dragon-Tide Surge Crest!
 	var spout_p := 0.5 + 0.5 * sin(_anim_time * 5.5)
 	for sx in [130.0, 230.0]:
-		canvas.draw_arc(Vector2(sx, 96.0), 5.0 + spout_p * 3.0, 0.0, TAU, 14, Color(0.80, 1.0, 0.98, 0.28 * (1.0 - spout_p * 0.4)), 1.2)
+		var spout_pos := Vector2(sx, 84.0)
+		canvas.draw_arc(Vector2(sx, 96.0), 5.0 + spout_p * 3.0, 0.0, TAU, 14, Color(0.80, 1.0, 0.98, 0.34 * (1.0 - spout_p * 0.3)), 1.3)
+		if is_tele:
+			var warn_a := 0.45 + 0.55 * absf(sin(_anim_time * 12.0))
+			canvas.draw_circle(spout_pos, 14.0, Color(0.28, 0.96, 0.92, 0.28 * warn_a))
+			canvas.draw_arc(spout_pos, 16.0 + spout_p * 4.0, 0.0, TAU, 18, Color(1.0, 0.84, 0.32, 0.88 * warn_a), 2.0)
+		elif is_surge:
+			canvas.draw_circle(spout_pos, 15.0, Color(0.45, 1.0, 0.98, 0.42))
 
-	# Bagua circular basin gentle surface sparkle
-	var ring_pulse := 0.5 + 0.5 * sin(_anim_time * 2.8)
-	canvas.draw_arc(Vector2(180.0, 312.0), 44.0, _anim_time * 0.6, _anim_time * 0.6 + 1.1, 14, Color(0.75, 1.0, 0.98, 0.22 + 0.10 * ring_pulse), 1.3)
-	canvas.draw_arc(Vector2(180.0, 312.0), 44.0, _anim_time * 0.6 + PI, _anim_time * 0.6 + PI + 1.1, 14, Color(0.75, 1.0, 0.98, 0.22 + 0.10 * ring_pulse), 1.3)
+	if is_surge:
+		var wave_t := get_tidal_surge_progress()
+		for pts in [LEFT_CANAL_PTS, RIGHT_CANAL_PTS]:
+			var s_info := _sample_polyline(pts, wave_t)
+			var wpos: Vector2 = s_info["pos"]
+			var wdir: Vector2 = s_info["dir"]
+			var wperp := Vector2(-wdir.y, wdir.x)
+			canvas.draw_circle(wpos, 15.0, Color(0.32, 0.96, 0.96, 0.42))
+			canvas.draw_line(wpos - wperp * 13.0, wpos + wperp * 13.0, Color(0.90, 1.0, 1.0, 0.92), 3.4)
+			canvas.draw_arc(wpos, 16.0, 0.0, TAU, 18, Color(0.45, 1.0, 0.98, 0.85), 2.0)
+
+	# Central Bagua Medallion ("Eye of the Temple" Bank-Shot Pad!)
+	var tree := get_tree()
+	var player_on_pad := false
+	if tree != null:
+		var p := tree.get_first_node_in_group("player")
+		if is_instance_valid(p) and p is Node2D:
+			player_on_pad = is_point_on_bagua_pad((p as Node2D).global_position)
+
+	var ring_pulse := 0.5 + 0.5 * sin(_anim_time * 3.0)
+	if is_bagua_ready():
+		var pad_col := Color(1.0, 0.88, 0.38, 0.88) if player_on_pad else Color(0.34, 0.96, 0.88, 0.45 + 0.20 * ring_pulse)
+		canvas.draw_arc(BAGUA_POOL_CENTER, 28.0, 0.0, TAU, 24, pad_col, 2.2 if player_on_pad else 1.5)
+		canvas.draw_arc(BAGUA_POOL_CENTER, 19.0, _anim_time * 0.9, _anim_time * 0.9 + 1.8, 12, pad_col, 1.4)
+		canvas.draw_arc(BAGUA_POOL_CENTER, 19.0, _anim_time * 0.9 + PI, _anim_time * 0.9 + PI + 1.8, 12, pad_col, 1.4)
+		if player_on_pad:
+			canvas.draw_circle(BAGUA_POOL_CENTER, 27.0, Color(0.34, 0.96, 0.88, 0.14 + 0.06 * ring_pulse))
+	else:
+		var prog := clampf(1.0 - (_bagua_cd / BAGUA_COOLDOWN), 0.0, 1.0)
+		canvas.draw_arc(BAGUA_POOL_CENTER, 28.0, -PI * 0.5, -PI * 0.5 + TAU * prog, 24, Color(0.34, 0.88, 0.84, 0.52), 1.6)
+
+	if _bagua_flash_timer > 0.0:
+		var bt := clampf(_bagua_flash_timer / 0.45, 0.0, 1.0)
+		canvas.draw_arc(BAGUA_POOL_CENTER, lerpf(28.0, 56.0, 1.0 - bt), 0.0, TAU, 24, Color(0.45, 1.0, 0.92, 0.9 * bt), 2.6)
+
+	canvas.draw_arc(BAGUA_POOL_CENTER, 43.0, _anim_time * 0.6, _anim_time * 0.6 + 1.1, 14, Color(0.75, 1.0, 0.98, 0.25 + 0.10 * ring_pulse), 1.3)
+	canvas.draw_arc(BAGUA_POOL_CENTER, 43.0, _anim_time * 0.6 + PI, _anim_time * 0.6 + PI + 1.1, 14, Color(0.75, 1.0, 0.98, 0.25 + 0.10 * ring_pulse), 1.3)
 
 	# 2. Warm flickering amber corner temple lantern glow pools matching bg_sector2_arena.png lanterns!
 	for lpos in [Vector2(72.0, 86.0), Vector2(288.0, 86.0), Vector2(72.0, 558.0), Vector2(288.0, 558.0)]:
@@ -660,6 +923,21 @@ class _TidalPillar extends StaticBody2D:
 		_visual_scale = 1.24
 		queue_redraw()
 
+	func on_player_pillar_bounce(player_node: Node) -> void:
+		pulse_impact()
+		if player_node != null and player_node.has_method("add_focus_energy"):
+			player_node.call("add_focus_energy", 0.14)
+		var tree := get_tree()
+		if tree != null:
+			for e_var in tree.get_nodes_in_group("enemies"):
+				if is_instance_valid(e_var) and e_var is Node2D and (e_var as Node2D).global_position.distance_to(global_position) <= 44.0:
+					if e_var.has_method("apply_soak"):
+						e_var.call("apply_soak", 4.5)
+		if VFXManager != null:
+			VFXManager.spawn_shockwave_ring(global_position, 44.0, Color(0.32, 0.96, 0.92), 0.24, 0.0, false)
+			if player_node != null and "charge_tier" in player_node and int(player_node.get("charge_tier")) >= 2:
+				VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "PILLAR CHIME!", Color(0.45, 0.98, 0.94), false)
+
 	func _set_solid(active: bool) -> void:
 		collision_layer = 1 if active else 0
 		if _col_shape != null:
@@ -705,6 +983,7 @@ class _TidalPillar extends StaticBody2D:
 		queue_redraw()
 
 	func _draw() -> void:
+		var cycle_t := fmod(_age + _phase_offset, CYCLE_PERIOD)
 		if _state == PillarState.SUBMERGED:
 			if _submerged_tex != null:
 				var sz := _submerged_tex.get_size() * 0.5
@@ -713,6 +992,9 @@ class _TidalPillar extends StaticBody2D:
 				draw_circle(Vector2.ZERO, _radius * 0.85, Color(0.16, 0.45, 0.52, 0.7))
 			var rip := 0.5 + 0.5 * sin(_age * 5.0)
 			draw_arc(Vector2.ZERO, _radius + rip * 4.0, 0.0, TAU, 24, Color(0.55, 0.98, 0.96, 0.35), 1.1)
+			if _is_layout:
+				var sub_prog := clampf((cycle_t - T_SINK_END) / maxf(T_SUBMERGED_END - T_SINK_END, 0.01), 0.0, 1.0)
+				draw_arc(Vector2.ZERO, _radius + 5.0, -PI * 0.5, -PI * 0.5 + TAU * sub_prog, 24, Color(0.32, 0.96, 0.94, 0.78), 1.8)
 			return
 
 		var draw_scale := Vector2(_visual_scale, _visual_scale)
@@ -737,13 +1019,16 @@ class _TidalPillar extends StaticBody2D:
 			draw_arc(Vector2.ZERO, _radius - 2.0, 0.0, TAU, 20, Color(0.24, 0.90, 0.88), 1.6)
 
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		if _state == PillarState.SINKING:
+		if _state == PillarState.RAISED and _is_layout:
+			var rem_frac := clampf(1.0 - (cycle_t / T_RAISED_END), 0.0, 1.0)
+			draw_arc(Vector2.ZERO, _radius + 3.0, -PI * 0.5, -PI * 0.5 + TAU * rem_frac, 24, Color(0.26, 0.92, 0.86, 0.52), 1.6)
+		elif _state == PillarState.SINKING:
 			var warn := 0.4 + 0.6 * absf(sin(_age * 10.0))
-			draw_arc(Vector2.ZERO, _radius + 3.0, 0.0, TAU, 24, Color(1.0, 0.72, 0.24, warn), 1.4)
+			draw_arc(Vector2.ZERO, _radius + 3.5, 0.0, TAU, 24, Color(1.0, 0.72, 0.24, warn), 2.0)
 		elif _state == PillarState.RISING:
-			draw_arc(Vector2.ZERO, _radius + 4.0, 0.0, TAU, 24, Color(0.32, 0.96, 0.94, 0.72), 1.5)
-		elif _pulse > 0.02:
-			draw_arc(Vector2.ZERO, _radius + (1.0 - _pulse) * 10.0, 0.0, TAU, 20, Color(0.45, 0.98, 0.96, _pulse), 2.0)
+			draw_arc(Vector2.ZERO, _radius + 4.5, 0.0, TAU, 24, Color(0.32, 0.96, 0.94, 0.82), 1.8)
+		if _pulse > 0.02:
+			draw_arc(Vector2.ZERO, _radius + (1.0 - _pulse) * 14.0, 0.0, TAU, 20, Color(0.45, 0.98, 0.96, _pulse), 2.2)
 
 
 class _SunkenShrine extends Node2D:

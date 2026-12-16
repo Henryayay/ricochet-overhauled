@@ -64,6 +64,10 @@ func _run_all() -> void:
 		var path := SpriteLibrary.ICON_ROOT + str(icon_id) + ".png"
 		_check_texture_asset("TRAIT_ICON[%s]" % str(icon_id), path)
 
+	# 2b. Title screen pixel-art UI assets
+	for ui_name in ["title_logo.png", "title_pedestal.png", "title_slime.png", "title_btn_red.png", "title_btn_indigo.png", "title_btn_slate.png"]:
+		_check_texture_asset("TITLE_UI[%s]" % ui_name, "res://assets/ui/" + ui_name)
+
 	# 3. Bundled UI fonts
 	var font_paths: Array[String] = [
 		UITheme.FONT_ARCADE_LOGO_PATH,

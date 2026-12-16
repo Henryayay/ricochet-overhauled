@@ -31,6 +31,7 @@ func _run_all() -> void:
 
 	_test_meta_economy()
 	_test_run_progression()
+	_test_kinetic_alchemy_aspects()
 	_test_rare_rune_weighting()
 	_test_enemy_combat_and_lethality()
 	await _test_bosses_shotgun_and_altar()
@@ -165,6 +166,50 @@ func _test_run_progression() -> void:
 	_assert(RunManager.execute_fusion("crimson_sovereign"), "Forge Crimson Sovereign Apex")
 	_assert(RunManager.get_used_rune_slots() == 1, "Apex Hybrid occupies 1 Rune slot")
 	_assert(RunManager.get_max_charge_tier() == 4, "Crimson Sovereign unlocks Charge T4")
+
+
+func _test_kinetic_alchemy_aspects() -> void:
+	MetaManager._init_empty_town()
+	MetaManager.town_buildings["10,10"] = {"type": "apothecary", "tier": 4}
+	RunManager.start_run("kip")
+
+	# 1. Every Trait must map to one of the 4 Aspects & expose concise copy
+	var valid_aspects := ["crimson", "volt", "prism", "abyss"]
+	for t in DataRegistry.get_all_traits():
+		_assert(valid_aspects.has(t.aspect), "Trait %s has invalid aspect: %s" % [t.id, t.aspect])
+		for lv in [1, 2, 3]:
+			var info := DataRegistry.get_trait_concise(t.id, lv)
+			_assert(str(info.get("how", "")) != "" and str(info.get("highlight", "")) != "", "Trait %s lv%d concise copy missing" % [t.id, lv])
+	for f in DataRegistry.get_all_fusions():
+		_assert(DataRegistry.get_fusion_concise(f.id) != "", "Fusion %s concise copy missing" % f.id)
+
+	# 2. Aspect Pip Counting & Tier I (3+) / Tier II (6+) Thresholds + Fused Trait Retention
+	RunManager.add_or_upgrade_rune("crimson_fang")
+	RunManager.add_or_upgrade_rune("crimson_fang")
+	RunManager.add_or_upgrade_rune("crimson_fang") # 3 crimson pips -> Tier I
+	_assert(int(RunManager.get_aspect_counts().get("crimson", 0)) == 3, "3x Lv.1-3 crimson_fang = 3 Crimson pips")
+	_assert(RunManager.get_aspect_tier("crimson") == 1, "3 Crimson pips unlocks Tier I")
+	_assert(_approx(RunManager.get_crimson_multi_status_bonus(), 0.18), "Crimson Tier I multi-status bonus = 0.18")
+
+	RunManager.add_or_upgrade_rune("ember_brand")
+	RunManager.add_or_upgrade_rune("ember_brand")
+	RunManager.add_or_upgrade_rune("ember_brand") # +3 = 6 crimson pips -> Tier II
+	_assert(RunManager.get_aspect_tier("crimson") == 2, "6 Crimson pips unlocks Tier II")
+	_assert(_approx(RunManager.get_crimson_multi_status_bonus(), 0.30), "Crimson Tier II multi-status bonus = 0.30")
+
+	_assert(RunManager.execute_fusion("hemo_pyre"), "Forge Hemopyre for aspect retention check")
+	_assert(int(RunManager.get_aspect_counts().get("crimson", 0)) == 6, "Retained fused Lv.3 traits preserve 6 Crimson pips")
+
+	# 3. Executioner's Toll Lv.2+ floor-capped Elite reroll
+	_assert(not RunManager.try_grant_elite_reroll(), "Cannot grant elite reroll without Executioner's Toll Lv.2+")
+	RunManager.add_or_upgrade_passive("executioner_toll")
+	_assert(not RunManager.try_grant_elite_reroll(), "Executioner's Toll Lv.1 does not grant elite reroll")
+	RunManager.add_or_upgrade_passive("executioner_toll")
+	var rr_before := RunManager.rerolls_left
+	_assert(RunManager.try_grant_elite_reroll() and RunManager.rerolls_left == rr_before + 1, "Executioner's Toll Lv.2 grants +1 elite reroll")
+	_assert(not RunManager.try_grant_elite_reroll(), "Elite reroll capped at 1 per floor")
+	RunManager.wave_started.emit(2, 0, true)
+	_assert(RunManager.try_grant_elite_reroll(), "New floor resets elite reroll cap")
 
 
 func _test_rare_rune_weighting() -> void:
@@ -461,9 +506,22 @@ func _test_zone_2_expansion() -> void:
 	get_tree().root.add_child(spawner2)
 	spawner2.setup(arena2, entities2, null)
 
-	_assert(arena2.is_point_in_water(Vector2(180.0, 138.0)), "Aqueduct sluice crossing must be water")
-	_assert(not arena2.is_point_in_water(Vector2(180.0, 320.0)), "Dry center Bagua platform must NOT be water")
-	_assert(arena2.is_point_in_water(Vector2(224.0, 320.0)), "Bagua annular moat must be water")
+	_assert(arena2.is_point_in_water(Vector2(84.0, 300.0)), "West Dragon Canal must be water")
+	_assert(arena2.is_point_in_water(Vector2(276.0, 300.0)), "East Dragon Canal must be water")
+	_assert(arena2.is_point_in_water(Vector2(130.0, 100.0)), "North Dragon-Spout Feeder must be water")
+	_assert(not arena2.is_point_in_water(Vector2(180.0, 138.0)), "Upper dry courtyard stone must NOT be water")
+	_assert(not arena2.is_point_in_water(Vector2(180.0, 312.0)), "Dry center Bagua platform must NOT be water")
+	_assert(arena2.is_point_in_water(Vector2(224.0, 312.0)), "Bagua annular moat must be water")
+	_assert(arena2.get_water_flow_vector(Vector2(84.0, 300.0)).y > 0.5, "Canal flow vector points downstream")
+	_assert(arena2.is_point_on_bagua_pad(Vector2(180.0, 312.0)), "Center Bagua medallion pad detected")
+	_assert(arena2.is_bagua_ready() and arena2.consume_bagua_resonance(), "Bagua Bank-Shot pad triggers once when ready")
+	_assert(not arena2.is_bagua_ready() and not arena2.consume_bagua_resonance(), "Bagua pad enters cooldown after consumption")
+	arena2._surge_timer = 2.0
+	_assert(arena2.get_tidal_surge_state() == "calm", "Surge state calm at t=2s")
+	arena2._surge_timer = 9.0
+	_assert(arena2.get_tidal_surge_state() == "telegraph", "Surge state telegraph at t=9s")
+	arena2._surge_timer = 11.0
+	_assert(arena2.get_tidal_surge_state() == "surging", "Surge state surging at t=11s")
 	var lname := arena2.apply_arena_layout("dragon_gates")
 	_assert(lname == "Dragon Sluice Gates" and arena2._layout_bumper_positions.size() == 4, "Dragon Sluice Gates spawns 4 Tidal Pillars")
 

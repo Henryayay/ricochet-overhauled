@@ -61,9 +61,10 @@ var _descend_btn: Button
 var sanctuary_view: SanctuaryOverlay = null
 
 # Tab 2: Codex
-var _codex_filter: String = "evo" # "evo" | "apex"
+var _codex_filter: String = "evo" # "evo" | "apex" | "aspects"
 var _codex_evo_btn: Button
 var _codex_apex_btn: Button
+var _codex_aspects_btn: Button
 var _codex_list_vbox: VBoxContainer
 
 
@@ -564,7 +565,7 @@ func _build_codex_tab() -> Control:
 	seg_wrap.add_child(seg_row)
 
 	_codex_evo_btn = Button.new()
-	_codex_evo_btn.text = "EVOLUTIONS (6)"
+	_codex_evo_btn.text = "EVOLUTIONS (13)"
 	_codex_evo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_codex_evo_btn.custom_minimum_size = Vector2(0, 32)
 	_codex_evo_btn.pressed.connect(func() -> void:
@@ -575,7 +576,7 @@ func _build_codex_tab() -> Control:
 	seg_row.add_child(_codex_evo_btn)
 
 	_codex_apex_btn = Button.new()
-	_codex_apex_btn.text = "APEX HYBRIDS (3)"
+	_codex_apex_btn.text = "APEX (6)"
 	_codex_apex_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_codex_apex_btn.custom_minimum_size = Vector2(0, 32)
 	_codex_apex_btn.pressed.connect(func() -> void:
@@ -584,6 +585,17 @@ func _build_codex_tab() -> Control:
 		_rebuild_codex()
 	)
 	seg_row.add_child(_codex_apex_btn)
+
+	_codex_aspects_btn = Button.new()
+	_codex_aspects_btn.text = "ASPECTS (4)"
+	_codex_aspects_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_codex_aspects_btn.custom_minimum_size = Vector2(0, 32)
+	_codex_aspects_btn.pressed.connect(func() -> void:
+		AudioManager.play_ui_click()
+		_codex_filter = "aspects"
+		_rebuild_codex()
+	)
+	seg_row.add_child(_codex_aspects_btn)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -779,13 +791,32 @@ func _rebuild_codex() -> void:
 	if _codex_list_vbox == null:
 		return
 	var is_apex := (_codex_filter == "apex")
-	_codex_evo_btn.text = "EVOLUTIONS (%d)" % DataRegistry.get_tier1_evolutions().size()
-	_codex_apex_btn.text = "APEX HYBRIDS (%d)" % DataRegistry.get_tier2_apex_hybrids().size()
-	UITheme.apply_button_style(_codex_evo_btn, "gold" if not is_apex else "ghost", Color(1.0, 0.98, 0.90) if not is_apex else UITheme.TEXT_MUTED, 10, 8)
+	var is_aspects := (_codex_filter == "aspects")
+	_codex_evo_btn.text = "EVOS (%d)" % DataRegistry.get_tier1_evolutions().size()
+	_codex_apex_btn.text = "APEX (%d)" % DataRegistry.get_tier2_apex_hybrids().size()
+	if _codex_aspects_btn != null:
+		_codex_aspects_btn.text = "ASPECTS (%d)" % DataRegistry.get_aspect_order().size()
+	UITheme.apply_button_style(_codex_evo_btn, "gold" if _codex_filter == "evo" else "ghost", Color(1.0, 0.98, 0.90) if _codex_filter == "evo" else UITheme.TEXT_MUTED, 10, 8)
 	UITheme.apply_button_style(_codex_apex_btn, "ember" if is_apex else "ghost", Color(1.0, 0.98, 0.90) if is_apex else UITheme.TEXT_MUTED, 10, 8)
+	if _codex_aspects_btn != null:
+		UITheme.apply_button_style(_codex_aspects_btn, "iron" if is_aspects else "ghost", UITheme.CYAN if is_aspects else UITheme.TEXT_MUTED, 10, 8)
 
 	for c in _codex_list_vbox.get_children():
 		c.queue_free()
+
+	if is_aspects:
+		var intro := PanelContainer.new()
+		UITheme.apply_surface_style(intro, "subtle", 6, 10, 7, UITheme.CYAN)
+		var intro_lbl := Label.new()
+		intro_lbl.text = "Every Rune and Passive adds 1-3 Aspect Pips. Reach 3 Pips (Tier I) and 6 Pips (Tier II) to awaken Aspect Resonances."
+		intro_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		UITheme.apply_body_label(intro_lbl, 11, UITheme.TEXT_PRIMARY)
+		intro.add_child(intro_lbl)
+		_codex_list_vbox.add_child(intro)
+		for aid in DataRegistry.get_aspect_order():
+			_codex_list_vbox.add_child(_build_aspect_codex_card(DataRegistry.get_aspect_def(aid)))
+		UITheme.animate_stagger_children(_codex_list_vbox, 0.035, 8.0, 0.14)
+		return
 
 	if is_apex and not MetaManager.are_apex_hybrids_unlocked():
 		var lock_banner := PanelContainer.new()
@@ -802,6 +833,38 @@ func _rebuild_codex() -> void:
 		_codex_list_vbox.add_child(_build_codex_card(recipe, is_apex))
 
 	UITheme.animate_stagger_children(_codex_list_vbox, 0.035, 8.0, 0.14)
+
+
+func _build_aspect_codex_card(def: Dictionary) -> Control:
+	var col: Color = def.get("color", UITheme.CYAN)
+	var card := PanelContainer.new()
+	UITheme.apply_surface_style(card, "accent_left", 10, 10, 9, col)
+	var info := VBoxContainer.new()
+	info.add_theme_constant_override("separation", 4)
+	card.add_child(info)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	info.add_child(top)
+	var name_lbl := Label.new()
+	name_lbl.text = str(def.get("name", "ASPECT")) + " ASPECT"
+	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_arcade_sub_label(name_lbl, 14, col.lightened(0.22))
+	top.add_child(name_lbl)
+	top.add_child(UITheme.make_chip("3 / 6 PIPS", col, false, 8))
+
+	var t1_lbl := Label.new()
+	t1_lbl.text = "TIER I • %s: %s" % [str(def.get("t1_title", "")), str(def.get("t1_desc", ""))]
+	t1_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UITheme.apply_body_label(t1_lbl, 11, UITheme.TEXT_PRIMARY)
+	info.add_child(t1_lbl)
+
+	var t2_lbl := Label.new()
+	t2_lbl.text = "TIER II • %s: %s" % [str(def.get("t2_title", "")), str(def.get("t2_desc", ""))]
+	t2_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UITheme.apply_body_label(t2_lbl, 11, UITheme.GOLD_BRIGHT)
+	info.add_child(t2_lbl)
+	return card
 
 
 func _build_codex_card(recipe: FusionRecipe, is_apex: bool) -> Control:

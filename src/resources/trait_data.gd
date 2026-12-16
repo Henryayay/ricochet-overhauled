@@ -8,6 +8,7 @@ extends Resource
 @export var accent_color: Color = Color(0.4, 0.85, 1.0)
 @export var category: String = "ricochet"
 @export var kind: String = "rune" # "rune" or "passive"
+@export var aspect: String = "crimson" # "crimson" | "volt" | "prism" | "abyss"
 @export var is_rare: bool = false
 @export var max_level: int = 3
 

@@ -5,6 +5,46 @@ static var _initialized: bool = false
 static var _heroes: Dictionary = {}
 static var _hero_order: Array[String] = ["kip", "bramble", "vesper", "volt"]
 
+const ASPECT_ORDER: Array[String] = ["crimson", "volt", "prism", "abyss"]
+const ASPECT_DEFS: Dictionary = {
+	"crimson": {
+		"id": "crimson",
+		"name": "CRIMSON",
+		"color": Color(0.96, 0.28, 0.34),
+		"t1_title": "Blood Catalyst",
+		"t1_desc": "3+ Pips: Foes with 2+ statuses take +18% status & crit DMG.",
+		"t2_title": "Crimson Dominion",
+		"t2_desc": "6+ Pips: +30% multi-status DMG; Bank kills build +2 Blood Surge / Chalice.",
+	},
+	"volt": {
+		"id": "volt",
+		"name": "VOLT",
+		"color": Color(0.30, 0.90, 1.0),
+		"t1_title": "Kinetic Overclock",
+		"t1_desc": "3+ Pips: Every 2nd bounce grants +12% speed & +0.15s Focus.",
+		"t2_title": "Arc Surge",
+		"t2_desc": "6+ Pips: Every 2nd bounce fires an aimed static lance down your exit path.",
+	},
+	"prism": {
+		"id": "prism",
+		"name": "PRISM",
+		"color": Color(0.74, 0.62, 1.0),
+		"t1_title": "Refraction Edge",
+		"t1_desc": "3+ Pips: +15% Bank Crit DMG & +1 bounce on refracted shards/echoes.",
+		"t2_title": "Mirror Facet",
+		"t2_desc": "6+ Pips: Bank Crits refract twin ±22 deg aimed prism rays (0.4s CD).",
+	},
+	"abyss": {
+		"id": "abyss",
+		"name": "ABYSS",
+		"color": Color(0.92, 0.72, 0.34),
+		"t1_title": "Tectonic Weight",
+		"t1_desc": "3+ Pips: Wall-slams & enemy collisions deal +35% crush DMG & stagger.",
+		"t2_title": "Breaker Mantle",
+		"t2_desc": "6+ Pips: Charge T2+ slams crack front shields & deal +35% Boss Posture DMG.",
+	},
+}
+
 static var _traits: Dictionary = {}
 static var _rune_order: Array[String] = [
 	"crimson_fang",
@@ -181,207 +221,222 @@ static func _init_heroes() -> void:
 
 static func _init_traits() -> void:
 	# --------------------------------------------------------------------------
-	# 8 Active Runes (kind = "rune", max_level = 3)
+	# 14 Active Runes (8 Standard + 6 Rare, kind = "rune", max_level = 3)
+	# 100% universal across Zone 1 & Zone 2 with distinct kinetic mechanics.
 	# --------------------------------------------------------------------------
 	_add_trait(
 		"crimson_fang",
 		"Crimson Fang",
-		"Inflicts Bleed stacks; moving enemies bleed faster.",
+		"Inflicts Bleed; rams & heavy knocks Rupture bleeding foes for burst DMG.",
 		[
-			"Hits inflict 1 Bleed stack; moving enemies take +50% Bleed tick DMG.",
-			"Hits inflict 2 Bleed stacks with stronger hemorrhage ticks.",
-			"Hits inflict 3 Bleed stacks for rapid stacking hemorrhage.",
+			"Hits inflict 1 Bleed stack; moving foes bleed +50% faster; rams/knocks Rupture (+12%/stack).",
+			"Hits inflict 2 Bleed stacks; Rupture deals +18% per stack.",
+			"Hits inflict 3 Bleed stacks; Rupture deals +24% per stack.",
 		],
 		Color(0.92, 0.20, 0.28),
 		"bleed",
 		"rune",
-		false
+		false,
+		"crimson"
 	)
 	_add_trait(
 		"ember_brand",
 		"Ember Brand",
-		"Ignites foes with Burn DoT; killing burning foes triggers a tight 26px ignition splash.",
+		"Ignites foes; burning kills erupt (26px) & drop Cinder Coals that superheat Burn.",
 		[
-			"Hits inflict Burn DoT; slaying burning foes triggers a 26px ignition splash.",
-			"Stronger Burn (+40% DoT) & +35% ignition splash damage.",
-			"Searing Burn (+80% DoT); ignition splash spreads fresh Burn stacks.",
+			"Hits inflict Burn DoT; burning kills splash 26px & drop 2.5s Cinder Coals (+25% Burn).",
+			"Stronger Burn (+40% DoT); consuming Cinder Coals grants +35% Burn.",
+			"Searing Burn (+80% DoT); consuming Cinder Coals grants +45% Burn & spreads embers.",
 		],
 		Color(1.0, 0.46, 0.16),
 		"burn",
 		"rune",
-		false
+		false,
+		"crimson"
 	)
 	_add_trait(
 		"rime_shard",
 		"Rime Shard",
-		"Clean on-hit Frostbite slow & Brittle (+DMG taken).",
+		"Chills & Brittle (+DMG); Bank-hitting Brittle foes fires a Cryo-Crack ice shard.",
 		[
-			"Hits inflict Frostbite (-25% speed) & Brittle (+20% DMG taken, 3.2s).",
-			"Hits inflict Frostbite (-35% speed) & Brittle (+28% DMG taken, 3.2s).",
-			"Hits inflict Frostbite (-45% speed) & Brittle (+35% DMG taken, 3.2s).",
+			"Hits inflict Frostbite (-25% speed) & Brittle (+20% DMG); Bank hits fire a Cryo shard (+0.2s Focus).",
+			"Frostbite (-35% speed) & Brittle (+28% DMG); stronger Cryo shard (42% DMG).",
+			"Frostbite (-45% speed) & Brittle (+35% DMG); piercing Cryo shard (52% DMG).",
 		],
 		Color(0.45, 0.88, 1.0),
 		"frost",
 		"rune",
-		false
+		false,
+		"prism"
 	)
 	_add_trait(
 		"storm_conduit",
 		"Storm Conduit",
-		"Chain lightning arcs on weapon hits & wall bounces.",
+		"Chain lightning on hits; 2 wall bounces stitch an Arc Wire across the arena.",
 		[
-			"Hits & wall bounces arc chain lightning to 1 nearby foe.",
-			"Chain lightning jumps to 2 foes (+12% arc scaling).",
-			"Chain lightning jumps to 3 foes (+24% arc scaling).",
+			"Hits & bounces arc chain lightning to 1 foe; 2 wall bounces stitch a 1.8s Arc Wire.",
+			"Chain lightning jumps to 2 foes (+12% arc); stronger Arc Wire (40% DMG).",
+			"Chain lightning jumps to 3 foes (+24% arc); high-voltage Arc Wire (52% DMG).",
 		],
 		Color(0.42, 0.82, 1.0),
 		"lightning",
 		"rune",
-		false
+		false,
+		"volt"
 	)
 	_add_trait(
 		"phantom_echo",
 		"Phantom Echo",
-		"Vael: delayed echo beam (+1 bounce at Lv.2+); Torin: delayed flak aftershock.",
+		"Delayed echo strike along aim; firing through an echo wake boosts power +20%.",
 		[
-			"Fires a delayed echo strike at 38% power (Vael: beam; Torin: flak aftershock).",
+			"Fires a delayed echo strike at 38% power; overlapping an active echo boosts +20%.",
 			"Delayed echo deals 50% power (+1 Vael bounce) with sharper impact.",
 			"Delayed echo deals 65% power (+1 Vael bounce) and copies Rune statuses.",
 		],
 		Color(0.76, 0.56, 1.0),
 		"echo",
 		"rune",
-		false
+		false,
+		"prism"
 	)
 	_add_trait(
 		"void_tether",
 		"Void Tether",
-		"Micro-pull grouping enemies into tight bank-shot corridors.",
+		"Micro-pull grouping foes into bank lines; collided foes Clack for crush DMG.",
 		[
-			"Hits & bounces emit a tight 32px Void pull nudging foes into line.",
-			"Stronger 40px Void pull aligning clustered enemies.",
-			"Dense 48px Void pull drawing packs into clean bank lines.",
+			"Hits & bounces emit a 32px pull; pulled foes colliding within 26px Clack (25% DMG).",
+			"Stronger 40px pull; Clack deals 35% Weapon DMG.",
+			"Dense 48px pull; Clack deals 45% Weapon DMG.",
 		],
 		Color(0.62, 0.36, 0.96),
 		"void",
 		"rune",
-		false
+		false,
+		"abyss"
 	)
 	_add_trait(
 		"vampiric_rune",
 		"Vampiric Rune",
-		"Rare: Bleed & crit kills charge Blood Surge (18 charge = +1 HP).",
+		"Rare: Bleed & Bank-Crit kills charge Blood Surge (+1 HP & +1 Charge pulse).",
 		[
-			"Bleed & Crit kills charge Blood Surge (+1.0/kill; 18 charge = +1 HP).",
-			"Faster Blood Surge (+1.4 charge per Bleed/Crit kill; 18 = +1 HP).",
-			"Rapid Blood Surge (+1.8 charge per Bleed/Crit kill; 18 = +1 HP).",
+			"Bleed & Bank-Crit kills build Blood Surge (+1.0/kill; 18 = +1 HP & 44px Charge pulse).",
+			"Faster Blood Surge (+1.4 charge per Bleed/Bank-Crit kill; 18 = +1 HP).",
+			"Rapid Blood Surge (+1.8 charge per Bleed/Bank-Crit kill; 18 = +1 HP).",
 		],
 		Color(0.84, 0.14, 0.34),
 		"blood",
 		"rune",
-		true
+		true,
+		"crimson"
 	)
 	_add_trait(
 		"executioner_brand",
 		"Executioner's Brand",
-		"Rare: Stacks Hunter's Mark and executes low-HP foes.",
+		"Rare: Stacks Hunter's Mark, executes low-HP foes, and refunds +1 launch shot.",
 		[
-			"Hits stack Hunter's Mark (+12% DMG/stack); executes non-bosses below 15% HP.",
-			"Hunter's Mark stacks; executes non-bosses below 20% HP.",
-			"Hunter's Mark stacks; executes non-bosses below 24% HP.",
+			"Hits stack Hunter's Mark (+12% DMG/stack); executes <15% HP & refunds +1 shot (1/launch).",
+			"Hunter's Mark stacks; executes non-bosses below 20% HP & refunds +1 shot.",
+			"Hunter's Mark stacks; executes non-bosses below 24% HP & refunds +1 shot.",
 		],
 		Color(0.98, 0.78, 0.24),
 		"execute",
 		"rune",
-		true
+		true,
+		"crimson"
 	)
 	_add_trait(
 		"tidal_crest",
 		"Tidal Crest",
-		"Hits Soak foes (+25% Tide/Elec/Frost DMG) and erupt in a 34px Wave Splash.",
+		"Weapon hits & Brake-Fire launch a 36px Hydro-Surge that Soaks & shoves foes.",
 		[
-			"Hits Soak targets (+25% Tide/Elec/Frost DMG) and splash 34px for 25% Weapon DMG.",
-			"Wave Splash deals 35% Weapon DMG and pushes light foes off-angle.",
-			"Wave Splash deals 45% Weapon DMG with heavy knockback (+30% Soaked DMG).",
+			"Weapon hits & Brake-Fire surge 36px forward, Soaking (+25% Volt/Prism/Tide DMG) & shoving.",
+			"Hydro-Surge deals 35% Weapon DMG with stronger knockback toward walls.",
+			"Hydro-Surge deals 45% Weapon DMG with heavy knockback (+30% Soaked DMG).",
 		],
 		Color(0.22, 0.80, 0.96),
 		"tide",
 		"rune",
-		false
+		false,
+		"volt"
 	)
 	_add_trait(
 		"sandstone_seal",
 		"Sandstone Seal",
-		"Calcifies foes (-20% speed) and empowers wall & pillar slams.",
+		"Calcifies foes (-speed) & amplifies ALL wall, corner, and pillar slam crushes.",
 		[
-			"Hits Calcify (-20% speed) & deal +25% wall-slam crush damage.",
-			"Stronger Calcify (-28% speed) & +40% wall-slam crush damage.",
-			"Heavy Calcify (-35% speed); wall slams briefly Petrify non-bosses.",
+			"Hits Calcify (-20% speed) & deal +30% wall/corner/pillar slam crush DMG.",
+			"Stronger Calcify (-28% speed) & +48% wall-slam crush DMG.",
+			"Heavy Calcify (-35% speed) & +68% slam DMG; wall slams Petrify non-bosses (0.6s).",
 		],
 		Color(0.84, 0.68, 0.42),
 		"earth",
 		"rune",
-		false
+		false,
+		"abyss"
 	)
 	_add_trait(
 		"maelstrom_core",
 		"Maelstrom Core",
-		"Rare: Bank hits spawn a 42px whirlpool pulling packs into clean rebound lanes.",
+		"Rare: Bank hits plant 3.2s Maelstrom Beacons; shooting or dashing them pulls & crushes.",
 		[
-			"Rare: Bank-shot impacts spawn a compact 42px whirlpool pulling foes cleanly.",
-			"Stronger 46px whirlpool dealing ticking Hydro DMG to dragged targets.",
-			"Dense 50px whirlpool grinding Soaked packs into lethal bank-shot lines.",
+			"Rare: Bank hits plant 3.2s Beacons (max 2); hit/dash them for 42px whirlpool pull & crush.",
+			"Stronger 46px whirlpool dealing 48% Hydro crush DMG to dragged targets.",
+			"Dense 50px whirlpool grinding packed foes for 60% Hydro crush DMG.",
 		],
 		Color(0.20, 0.88, 0.84),
 		"vortex",
 		"rune",
-		true
+		true,
+		"abyss"
 	)
 	_add_trait(
 		"shatterglass_tide",
 		"Shatterglass Tide",
-		"Rare: Hitting Soaked or Brittle foes releases 2 aimed rebound crystal splinters.",
+		"Rare: Hitting any status-afflicted foe refracts 2-3 aimed rebound Prism Splinters.",
 		[
-			"Rare: Soaked or Brittle hits fire 2 aimed splinters (32% Weapon DMG) along rebound.",
-			"Fires 3 aimed splinters (38% Weapon DMG) spreading Frost & Soak.",
-			"Fires 3 piercing splinters (45% Weapon DMG) down clean bank-shot vectors.",
+			"Rare: Hitting any statused foe refracts 2 aimed rebound splinters (32% DMG, 1 bounce).",
+			"Refracts 3 aimed rebound splinters (38% Weapon DMG, 1 bounce).",
+			"Refracts 3 piercing splinters (45% Weapon DMG) down mirrored bank vectors.",
 		],
 		Color(0.60, 0.94, 1.0),
 		"crystal",
 		"rune",
-		true
+		true,
+		"prism"
 	)
 	_add_trait(
 		"sunken_oath",
 		"Sunken Oath",
-		"Rare: Rebounds stack Oath (+10% bank DMG, max 4) and shatter Boss Posture.",
+		"Rare: Every wall, corner, or pillar rebound stacks Oath (+Bank DMG & Boss Posture).",
 		[
-			"Rare: Each wall/pillar rebound grants +10% Bank DMG (max 4) & +20% Posture DMG.",
+			"Rare: Each rebound stacks Oath (+10% Bank DMG, max 4) & +20% Boss Posture break.",
 			"+14% Bank DMG per rebound (max 4) & +32% Boss Posture break.",
 			"+18% Bank DMG per rebound (max 4) & +45% Boss Posture break.",
 		],
 		Color(0.92, 0.78, 0.34),
 		"oath",
 		"rune",
-		true
+		true,
+		"abyss"
 	)
 	_add_trait(
 		"abyssal_resonance",
 		"Abyssal Resonance",
-		"Rare: Wall bounces emit a 46px sonar ring cancelling light bullets & shocking Soaked foes.",
+		"Rare: Wall bounces emit a 46px Sonar Ring cancelling bullets & pinging foes.",
 		[
-			"Rare: Every 3rd wall bounce emits a 46px sonar ring (30% DMG, cancels pellets).",
-			"Triggers every 2nd wall bounce (38% DMG) shocking Soaked foes.",
-			"Every 2nd bounce emits a 52px sonar ring (48% DMG to Soaked targets).",
+			"Rare: Every 3rd wall bounce emits a 46px Sonar Ring (30% DMG, cancels bullets, 1.6x Soaked).",
+			"Triggers every 2nd wall bounce (38% DMG) and marks first pinged target.",
+			"Every 2nd bounce emits a 52px Sonar Ring (48% DMG, 1.6x vs Soaked).",
 		],
 		Color(0.38, 0.64, 1.0),
 		"resonance",
 		"rune",
-		true
+		true,
+		"volt"
 	)
 
 	# --------------------------------------------------------------------------
-	# 8 Tactical Passives (kind = "passive", max_level = 3, ZERO Magnet)
+	# 12 Tactical Passives (3 per Aspect, kind = "passive", max_level = 3)
 	# --------------------------------------------------------------------------
 	_add_trait(
 		"ricochet_mastery",
@@ -395,7 +450,8 @@ static func _init_traits() -> void:
 		Color(0.36, 0.92, 0.88),
 		"ricochet",
 		"passive",
-		false
+		false,
+		"prism"
 	)
 	_add_trait(
 		"deadeye_scope",
@@ -409,7 +465,8 @@ static func _init_traits() -> void:
 		Color(1.0, 0.82, 0.26),
 		"crit",
 		"passive",
-		false
+		false,
+		"prism"
 	)
 	_add_trait(
 		"parry_guard",
@@ -423,21 +480,23 @@ static func _init_traits() -> void:
 		Color(0.96, 0.86, 0.42),
 		"defense",
 		"passive",
-		false
+		false,
+		"volt"
 	)
 	_add_trait(
 		"blood_chalice",
 		"Blood Chalice",
-		"Restore +1 HP every 36/28/22 kills.",
+		"Restore +1 HP every 36/28/22 kills; at full HP grants Overblood next-shot DMG.",
 		[
-			"Restore +1 HP every 36 enemy kills.",
-			"Restore +1 HP every 28 enemy kills.",
-			"Restore +1 HP every 22 enemy kills.",
+			"Restore +1 HP every 36 kills; full-HP procs empower next shot +15% (Overblood).",
+			"Restore +1 HP every 28 kills; full-HP Overblood empowers next shot +22%.",
+			"Restore +1 HP every 22 kills; full-HP Overblood empowers next shot +30%.",
 		],
 		Color(0.86, 0.22, 0.30),
 		"sustain",
 		"passive",
-		false
+		false,
+		"crimson"
 	)
 	_add_trait(
 		"iron_spurs",
@@ -451,7 +510,8 @@ static func _init_traits() -> void:
 		Color(0.92, 0.56, 0.24),
 		"ram",
 		"passive",
-		false
+		false,
+		"abyss"
 	)
 	_add_trait(
 		"glass_fang",
@@ -465,7 +525,8 @@ static func _init_traits() -> void:
 		Color(0.98, 0.30, 0.48),
 		"risk",
 		"passive",
-		false
+		false,
+		"crimson"
 	)
 	_add_trait(
 		"tempo_surge",
@@ -479,49 +540,53 @@ static func _init_traits() -> void:
 		Color(0.48, 0.88, 1.0),
 		"focus",
 		"passive",
-		false
+		false,
+		"volt"
 	)
 	_add_trait(
 		"executioner_toll",
 		"Executioner's Toll",
-		"+12%/+24%/+38% DMG vs Elites/Bosses & +10%/+20%/+32% Shards.",
+		"+12%/+24%/+38% Boss/Elite DMG, +Shards & Lv.2+ Elite kills grant +1 Reroll/floor.",
 		[
 			"+12% DMG vs Elites & Bosses; +10% Relic Shards earned.",
-			"+24% DMG vs Elites & Bosses; +20% Relic Shards earned.",
-			"+38% DMG vs Elites & Bosses; +32% Relic Shards earned.",
+			"+24% DMG vs Elites & Bosses; +20% Shards; first Elite kill/floor grants +1 Reroll.",
+			"+38% DMG vs Elites & Bosses; +32% Shards; first Elite kill/floor grants +1 Reroll.",
 		],
 		Color(0.84, 0.64, 0.98),
 		"greed",
 		"passive",
-		false
+		false,
+		"crimson"
 	)
 	_add_trait(
 		"current_rider",
-		"Current Rider",
-		"Hydro-Skimming across water channels boosts speed & next weapon shot DMG.",
+		"Slipstream Stride",
+		"High-speed dashing (0.28s) or water triggers Slipstream (+speed & +next shot DMG).",
 		[
-			"Hydro-Skimming grants +22% speed surge & +12% next weapon shot DMG.",
-			"+28% Hydro-Skim surge & +20% next shot DMG.",
-			"+35% Hydro-Skim surge, +30% next shot DMG & Soak wake.",
+			"Dashing fast (0.28s) or skimming water grants +18% speed & +12% next shot DMG.",
+			"+24% Slipstream speed & +20% next shot DMG.",
+			"+32% Slipstream speed, +30% next shot DMG & 34px Soak wake.",
 		],
 		Color(0.28, 0.88, 0.94),
 		"mobility",
 		"passive",
-		false
+		false,
+		"volt"
 	)
 	_add_trait(
 		"pillar_breaker",
-		"Pillar Breaker",
-		"Pillar & totem rebounds boost DMG (+25%/40%/60%) and trigger a 36px tremor.",
+		"Cornerstone Breaker",
+		"45-deg corner, pillar & bumper bounces boost next shot (+20/32/46%) & emit tremor.",
 		[
-			"Pillar/totem rebounds add +25% DMG & emit a 36px tremor wave.",
-			"+40% Pillar-Bounce DMG & stronger 40px tremor wave.",
-			"+60% Pillar-Bounce DMG & 44px tremor staggering nearby foes.",
+			"45-deg corner & pillar bounces add +20% next shot DMG & 36px tremor wave.",
+			"+32% Corner/Pillar-Bounce DMG & stronger 40px tremor wave.",
+			"+46% Corner/Pillar-Bounce DMG & 44px tremor staggering nearby foes.",
 		],
 		Color(0.90, 0.66, 0.34),
 		"impact",
 		"passive",
-		false
+		false,
+		"abyss"
 	)
 	_add_trait(
 		"acute_geometry",
@@ -535,21 +600,23 @@ static func _init_traits() -> void:
 		Color(0.54, 0.96, 0.72),
 		"ricochet",
 		"passive",
-		false
+		false,
+		"prism"
 	)
 	_add_trait(
 		"dredgers_luck",
-		"Dredger's Luck",
-		"Raises Rare Rune odds & Relic Shards dropped by Soaked foes.",
+		"Relic Diver",
+		"Raises Rare Rune odds & Relic Shards dropped by ANY status-afflicted foe.",
 		[
-			"+15% Rare Rune draft odds & +15% Shards from Soaked enemies.",
-			"+30% Rare Rune odds & +25% Shards from Soaked enemies.",
-			"+45% Rare Rune odds, +35% Soaked Shards & +15% Elite BP chance.",
+			"+15% Rare Rune odds & +15% Shards from status-afflicted foes.",
+			"+30% Rare Rune odds & +25% Shards from status-afflicted foes.",
+			"+45% Rare Rune odds, +35% statused Shards & +12% Elite BP chance.",
 		],
 		Color(1.0, 0.84, 0.36),
 		"economy",
 		"passive",
-		false
+		false,
+		"abyss"
 	)
 
 
@@ -561,7 +628,8 @@ static func _add_trait(
 	color: Color,
 	category: String,
 	kind: String = "rune",
-	is_rare: bool = false
+	is_rare: bool = false,
+	aspect: String = "crimson"
 ) -> void:
 	var t := TraitData.new()
 	t.id = id
@@ -571,6 +639,7 @@ static func _add_trait(
 	t.accent_color = color
 	t.category = category
 	t.kind = kind
+	t.aspect = aspect
 	t.is_rare = is_rare
 	t.max_level = 3
 	_traits[id] = t
@@ -934,6 +1003,14 @@ static func get_available_runes(include_rare: bool) -> Array[TraitData]:
 	return result
 
 
+static func get_aspect_order() -> Array[String]:
+	return ASPECT_ORDER
+
+
+static func get_aspect_def(aspect_id: String) -> Dictionary:
+	return ASPECT_DEFS.get(aspect_id, ASPECT_DEFS["crimson"])
+
+
 # ------------------------------------------------------------------------------
 # Evolution & Apex Hybrid Getters
 # ------------------------------------------------------------------------------
@@ -1042,48 +1119,78 @@ static func get_trait_concise(trait_id: String, level: int = 1) -> Dictionary:
 	_ensure_initialized()
 	var lv := clampi(level, 1, 3)
 	match trait_id:
-		# 8 Active Runes
+		# 14 Active Runes (Universal across Zone 1 & Zone 2)
 		"crimson_fang":
 			return {
-				"how": "Hits inflict stacking Bleed; moving enemies bleed faster.",
-				"highlight": "%d Bleed / hit" % lv,
+				"how": "Inflicts Bleed; rams & knocks Rupture bleeding foes for burst DMG.",
+				"highlight": ["1 Bleed • +12% Rupt", "2 Bleed • +18% Rupt", "3 Bleed • +24% Rupt"][lv - 1],
 			}
 		"ember_brand":
 			return {
-				"how": "Ignites enemies; slaying burning foes triggers a tight blast.",
-				"highlight": ["Burn + Splash", "+40% Burn", "+80% Spread"][lv - 1],
+				"how": "Ignites foes; burning kills erupt (26px) & drop Cinder Coals.",
+				"highlight": ["Burn + Coals", "+40% • +35% Coal", "+80% • Spreads"][lv - 1],
 			}
 		"rime_shard":
 			return {
-				"how": "Chills and slows foes, making them take extra damage.",
-				"highlight": ["+20% Brittle", "+28% Brittle", "+35% Brittle"][lv - 1],
+				"how": "Chills & Brittle (+DMG); Bank hits fire a Cryo-Crack ice shard.",
+				"highlight": ["+20% Brittle • Shard", "+28% Brittle • 42%", "+35% Brittle • Pierce"][lv - 1],
 			}
 		"storm_conduit":
 			return {
-				"how": "Hits and wall bounces arc chain lightning to nearby foes.",
-				"highlight": "%d Arc %s" % [lv, "Target" if lv == 1 else "Targets"],
+				"how": "Arcs chain lightning; 2 wall bounces stitch a 1.8s Arc Wire.",
+				"highlight": ["1 Arc • Wire 30%", "2 Arcs • Wire 40%", "3 Arcs • Wire 52%"][lv - 1],
 			}
 		"phantom_echo":
 			return {
-				"how": "Fires a delayed echo strike along your last shot path.",
+				"how": "Delayed echo along aim; firing through an echo boosts +20%.",
 				"highlight": ["38% Power", "50% +1 Bounce", "65% +Statuses"][lv - 1],
 			}
 		"void_tether":
 			return {
-				"how": "Hits and bounces pull nearby foes into clean bank lines.",
-				"highlight": ["32px Pull", "40px Pull", "48px Pull"][lv - 1],
+				"how": "Pulls foes into lines; colliding enemies Clack for crush DMG.",
+				"highlight": ["32px Pull • 25% Clack", "40px Pull • 35% Clack", "48px Pull • 45% Clack"][lv - 1],
 			}
 		"vampiric_rune":
 			return {
-				"how": "Bleed and Crit kills charge a Blood Surge that heals you.",
-				"highlight": "+1 HP / Surge",
+				"how": "Bleed & Bank-Crit kills build Blood Surge (+1 HP & +1 Charge pulse).",
+				"highlight": ["+1.0 Surge / Kill", "+1.4 Surge / Kill", "+1.8 Surge / Kill"][lv - 1],
 			}
 		"executioner_brand":
 			return {
-				"how": "Marks targets for extra damage and executes low-HP foes.",
-				"highlight": ["Execute <15%", "Execute <20%", "Execute <24%"][lv - 1],
+				"how": "Marks targets, executes low-HP foes & refunds +1 launch shot.",
+				"highlight": ["Exec <15% • +1 Shot", "Exec <20% • +1 Shot", "Exec <24% • +1 Shot"][lv - 1],
 			}
-		# 8 Tactical Passives
+		"tidal_crest":
+			return {
+				"how": "Hits & Brake-Fire launch a 36px Hydro-Surge that Soaks & shoves.",
+				"highlight": ["25% Surge • Soak", "35% Surge • Shove", "45% • +30% Soak DMG"][lv - 1],
+			}
+		"sandstone_seal":
+			return {
+				"how": "Calcifies foes (-speed) & amplifies ALL wall, corner & pillar slams.",
+				"highlight": ["+30% Slam DMG", "+48% Slam DMG", "+68% • Petrify"][lv - 1],
+			}
+		"maelstrom_core":
+			return {
+				"how": "Bank hits plant 3.2s Beacons; hit or dash them for whirlpool crush.",
+				"highlight": ["42px Pull • 38%", "46px Pull • 48%", "50px Pull • 60%"][lv - 1],
+			}
+		"shatterglass_tide":
+			return {
+				"how": "Hitting ANY status-afflicted foe refracts aimed Prism Splinters.",
+				"highlight": ["2 Splinters • 32%", "3 Splinters • 38%", "3 Piercing • 45%"][lv - 1],
+			}
+		"sunken_oath":
+			return {
+				"how": "Wall, corner & pillar rebounds stack Oath (+Bank DMG & Posture).",
+				"highlight": ["+10%/Bnc • +20% Post", "+14%/Bnc • +32% Post", "+18%/Bnc • +45% Post"][lv - 1],
+			}
+		"abyssal_resonance":
+			return {
+				"how": "Wall bounces emit a Sonar Ring cancelling bullets & pinging foes.",
+				"highlight": ["3rd Bnc • 46px Ring", "2nd Bnc • Marks", "2nd Bnc • 52px Ring"][lv - 1],
+			}
+		# 12 Tactical Passives
 		"ricochet_mastery":
 			return {
 				"how": "Boosts charged shot damage and preserves bounce speed.",
@@ -1092,17 +1199,17 @@ static func get_trait_concise(trait_id: String, level: int = 1) -> Dictionary:
 		"deadeye_scope":
 			return {
 				"how": "Increases Bank-Shot critical strike chance and power.",
-				"highlight": ["+8% Crit", "+16% Crit", "+24% Crit"][lv - 1],
+				"highlight": ["+8% Crit • +18% DMG", "+16% Crit • +36% DMG", "+24% Crit • +55% DMG"][lv - 1],
 			}
 		"parry_guard":
 			return {
-				"how": "Timed Brake reflects nearby enemy bullets back as bolts.",
-				"highlight": ["2.5s CD", "2.0s CD", "1.5s CD"][lv - 1],
+				"how": "Timed Brake reflects nearby enemy bullets back as golden bolts.",
+				"highlight": ["32px • 2.5s CD", "38px • 2.0s CD", "44px • 1.5s CD"][lv - 1],
 			}
 		"blood_chalice":
 			return {
-				"how": "Restores health automatically after slaying enemies.",
-				"highlight": ["+1 HP / 36 Kills", "+1 HP / 28 Kills", "+1 HP / 22 Kills"][lv - 1],
+				"how": "Heals +1 HP per N kills; at full HP grants Overblood shot DMG.",
+				"highlight": ["36 Kills • +15% Over", "28 Kills • +22% Over", "22 Kills • +30% Over"][lv - 1],
 			}
 		"iron_spurs":
 			return {
@@ -1121,8 +1228,28 @@ static func get_trait_concise(trait_id: String, level: int = 1) -> Dictionary:
 			}
 		"executioner_toll":
 			return {
-				"how": "Deals bonus damage to Elites & Bosses and drops more Shards.",
-				"highlight": ["+12% Boss DMG", "+24% Boss DMG", "+38% Boss DMG"][lv - 1],
+				"how": "Bonus Boss/Elite DMG, extra Shards & +1 Reroll on Elite kill/floor.",
+				"highlight": ["+12% Boss • +10% SHD", "+24% • +1 Reroll", "+38% • +32% SHD"][lv - 1],
+			}
+		"current_rider":
+			return {
+				"how": "Fast dashing (0.28s) or skimming water boosts speed & next shot DMG.",
+				"highlight": ["+18% Spd • +12% Shot", "+24% Spd • +20% Shot", "+32% • Soak Wake"][lv - 1],
+			}
+		"pillar_breaker":
+			return {
+				"how": "45-deg corner, pillar & bumper bounces boost next shot & emit tremor.",
+				"highlight": ["+20% • 36px Tremor", "+32% • 40px Tremor", "+46% • Stagger"][lv - 1],
+			}
+		"acute_geometry":
+			return {
+				"how": "Rapid consecutive rebounds empower Bank-Shot Critical Damage.",
+				"highlight": ["+25% Bank Crit", "+40% Bank Crit", "+55% • +10% Spd"][lv - 1],
+			}
+		"dredgers_luck":
+			return {
+				"how": "Raises Rare Rune odds & Relic Shards from ANY status-afflicted foe.",
+				"highlight": ["+15% Rare • +15% SHD", "+30% Rare • +25% SHD", "+45% • +12% BP"][lv - 1],
 			}
 		_:
 			var td := get_trait(trait_id)
@@ -1147,12 +1274,32 @@ static func get_fusion_concise(fusion_id: String) -> String:
 			return "Igniting chilled enemies triggers 2.6x thermal shatter spikes."
 		"reaper_oath":
 			return "Executions trigger instant Blood Surge heals and area bursts."
+		"riptide_crusher":
+			return "Hydro-Surges slam Soaked foes into walls for 2.4x Hydro-Crush."
+		"monsoon_arc":
+			return "Chain lightning overloads Soaked targets for +65% Monsoon Surge."
+		"crystalline_tomb":
+			return "Calcified & Brittle foes shatter on wall slams into cryo-splinters."
+		"abyssal_whirlpool":
+			return "Maelstrom Beacons fuse with Void pulls (54px) to crush packed foes."
+		"prismatic_undertow":
+			return "Echo & Brake strikes split into 3 aimed crystal rebound rays."
+		"trench_guillotine":
+			return "3+ Oath Bank-Shots cleave front shields & crush Boss Posture (+55%)."
+		"sirens_chalice":
+			return "Sonar rings drain resonant blood from Soaked & bleeding foes."
 		"eclipse_singularity":
 			return "Void core compresses bleeding, burning foes into a crimson nova."
 		"tempest_of_ruin":
 			return "Wall bounces fire twin aimed storm lances that shatter chilled foes."
 		"crimson_sovereign":
 			return "Unlocks Charge T4; procs fire 3 aimed piercing crimson daggers."
+		"leviathan_maelstrom":
+			return "Maelstroms fire aimed Monsoon lightning lances down your shot vector."
+		"sovereign_of_the_deep":
+			return "Unlocks Charge T4; T3+ shots fire twin piercing Jade Trident rays."
+		"tempest_refraction":
+			return "Chilled & Calcified hits refract aimed +-25 deg piercing crystal rays."
 		_:
 			var fr := get_fusion(fusion_id)
 			return fr.short_desc if fr != null else ""

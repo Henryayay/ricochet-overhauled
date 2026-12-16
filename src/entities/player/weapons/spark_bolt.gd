@@ -9,6 +9,7 @@ var speed: float = 540.0
 var pierce_remaining: int = 0
 var wall_bounces_left: int = 0
 var bounces_used: int = 0
+var force_bank_shot: bool = false
 var homing_target: Node = null
 var color: Color = Color(0.35, 0.92, 1.0)
 
@@ -62,7 +63,8 @@ func setup(
 	spd: float = 540.0,
 	pierce: int = 0,
 	tint: Color = Color(0.35, 0.92, 1.0),
-	p_wall_bounces: int = 0
+	p_wall_bounces: int = 0,
+	p_force_bank: bool = false
 ) -> void:
 	direction = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.UP
 	damage = dmg
@@ -71,6 +73,7 @@ func setup(
 	pierce_remaining = maxi(pierce_remaining, pierce)
 	wall_bounces_left = maxi(0, p_wall_bounces)
 	bounces_used = 0
+	force_bank_shot = p_force_bank
 	color = tint
 	_ensure_initialized()
 	rotation = direction.angle()
@@ -158,7 +161,7 @@ func _on_body_entered(body: Node2D) -> void:
 		_hit_enemy_ids[eid] = true
 		var result := {}
 		if body.has_method("take_hit"):
-			result = body.take_hit(damage, direction, "spark", false, 55.0, 1, bounces_used >= 1)
+			result = body.take_hit(damage, direction, "spark", false, 55.0, 1, force_bank_shot or bounces_used >= 1)
 		VFXManager.spawn_burst(global_position, color, 5, 105.0, direction, 90.0)
 		if bool(result.get("blocked", false)):
 			queue_free()

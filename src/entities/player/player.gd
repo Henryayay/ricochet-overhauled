@@ -97,6 +97,12 @@ var _acute_crit_window: float = 0.0
 var _current_rider_empowered: bool = false
 var _pillar_empowered_bonus: float = 0.0
 var _oath_stacks: int = 0
+var _overblood_bonus: float = 0.0
+var _reap_refunded_this_launch: bool = false
+var _high_speed_timer: float = 0.0
+var _canal_skim_time: float = 0.0
+var _canal_charge_granted_this_launch: bool = false
+var _tidal_surge_boosted_this_wave: bool = false
 var _elapsed_time: float = 0.0
 
 @onready var _sprite: AnimatedSprite2D = $AnimatedSprite2D
@@ -243,6 +249,12 @@ func reset_for_run(new_hero_id: String, spawn_pos: Vector2 = Vector2(180.0, 500.
 	_current_rider_empowered = false
 	_pillar_empowered_bonus = 0.0
 	_oath_stacks = 0
+	_overblood_bonus = 0.0
+	_reap_refunded_this_launch = false
+	_high_speed_timer = 0.0
+	_canal_skim_time = 0.0
+	_canal_charge_granted_this_launch = false
+	_tidal_surge_boosted_this_wave = false
 	_hit_flash_timer = 0.0
 	_outline_pulse_time = 0.0
 	invuln_timer = 0.0
@@ -467,6 +479,10 @@ func _perform_launch(dir: Vector2, power_ratio: float) -> void:
 	_current_rider_empowered = false
 	_pillar_empowered_bonus = 0.0
 	_oath_stacks = 0
+	_reap_refunded_this_launch = false
+	_high_speed_timer = 0.0
+	_canal_skim_time = 0.0
+	_canal_charge_granted_this_launch = false
 	_sync_shadow_phase_collision()
 
 	AudioManager.play_launch(clamped_power)
@@ -507,7 +523,18 @@ func _perform_brake_and_fire() -> void:
 		_sprite.scale = _squash_scale * _base_sprite_scale
 		_sprite.flip_h = _facing_flip_h
 
-	fire_signature_weapon(global_position, aim_dir, fired_tier, 1.0, true)
+	# Zone 2 Bagua Medallion ("Eye of the Temple"): Brake-firing from inside empowers +1 bounce & Bank Shot!
+	var bagua_extra_bounces := 0
+	var bagua_force_bank := false
+	var arena := _find_arena()
+	if arena != null and arena.has_method("is_point_on_bagua_pad") and bool(arena.call("is_point_on_bagua_pad", global_position)):
+		if arena.has_method("consume_bagua_resonance") and bool(arena.call("consume_bagua_resonance")):
+			bagua_extra_bounces = 1
+			bagua_force_bank = true
+			VFXManager.spawn_damage_number(global_position + Vector2(0.0, -24.0), "BAGUA BANK SHOT!", Color(0.42, 0.98, 0.88), true)
+			VFXManager.spawn_burst(global_position, Color(0.42, 0.98, 0.88), 14, 165.0, Vector2.ZERO, 360.0)
+
+	fire_signature_weapon(global_position, aim_dir, fired_tier, 1.0, true, bagua_extra_bounces, bagua_force_bank)
 	brake_fired.emit(global_position, aim_dir, fired_tier, hero_id)
 
 
@@ -544,14 +571,15 @@ func _spawn_vael_rail_beam(
 	tier: int,
 	power_scale: float,
 	extra_bounces: int,
-	is_echo: bool
+	is_echo: bool,
+	force_bank_shot: bool = false
 ) -> void:
 	var base_dmg := RunManager.get_weapon_damage(hero_data.base_weapon_damage, tier) * power_scale
 	var container := _get_entities_container()
 	var bolt: RivetRailBolt = RAIL_BOLT_SCRIPT.new()
 	container.add_child(bolt)
 	var bounces := _vael_bounces_for_tier(tier, extra_bounces)
-	bolt.setup(origin + dir * 10.0, dir, base_dmg, tier, bounces)
+	bolt.setup(origin + dir * 10.0, dir, base_dmg, tier, bounces, force_bank_shot)
 	if is_echo:
 		AudioManager.play_rail_shot(maxi(tier - 1, 0))
 		VFXManager.spawn_burst(origin + dir * 10.0, Color(0.45, 0.95, 1.0), 6, 130.0, dir, 35.0)
@@ -566,7 +594,9 @@ func fire_signature_weapon(
 	aim_dir: Vector2,
 	tier: int,
 	power_scale: float = 1.0,
-	trigger_side_splits: bool = true
+	trigger_side_splits: bool = true,
+	extra_bounces: int = 0,
+	force_bank_shot: bool = false
 ) -> void:
 	var dir := aim_dir.normalized() if aim_dir.length_squared() > 0.001 else last_aim_dir
 	var eff_scale := power_scale
@@ -579,6 +609,9 @@ func fire_signature_weapon(
 		if _pillar_empowered_bonus > 0.0:
 			eff_scale *= (1.0 + _pillar_empowered_bonus)
 			_pillar_empowered_bonus = 0.0
+		if _overblood_bonus > 0.0:
+			eff_scale *= (1.0 + _overblood_bonus)
+			_overblood_bonus = 0.0
 	var base_dmg := RunManager.get_weapon_damage(hero_data.base_weapon_damage, tier) * eff_scale
 	var container := _get_entities_container()
 
@@ -595,14 +628,14 @@ func fire_signature_weapon(
 			var p_dir := dir.rotated(ang)
 			var pellet: KickbackFlakPellet = FLAK_PELLET_SCRIPT.new()
 			container.add_child(pellet)
-			pellet.setup(origin + p_dir * 8.0, p_dir, per_pellet_dmg, tier, kb, crack, slag, 1)
+			pellet.setup(origin + p_dir * 8.0, p_dir, per_pellet_dmg, tier, kb, crack, slag, 1 + extra_bounces, force_bank_shot)
 		if trigger_side_splits:
 			AudioManager.play_flak_shot(tier)
 			VFXManager.add_camera_shake(0.32 if tier >= 3 else 0.18, -dir)
 			VFXManager.spawn_burst(origin + dir * 10.0, Color(1.0, 0.65, 0.22), 10, 165.0, dir, spread_deg)
 	else:
 		# Vael Precision Ricocheting Rail-Lance (ONE crisp sniper beam, NEVER a shotgun fan!)
-		_spawn_vael_rail_beam(origin, dir, tier, power_scale, 0, not trigger_side_splits)
+		_spawn_vael_rail_beam(origin, dir, tier, eff_scale, extra_bounces, not trigger_side_splits, force_bank_shot)
 
 
 func _physics_process(delta: float) -> void:
@@ -614,21 +647,42 @@ func _physics_process(delta: float) -> void:
 	if not RunManager.is_run_active or hp <= 0:
 		return
 
-	# Check Sector 2 Aqueduct Water Hydro-Skim!
+	# Check Sector 2 Aqueduct Water Hydro-Skim & Universal Slipstream Stride!
 	var spd := velocity.length()
 	var arena := _find_arena()
 	var in_water := arena != null and arena.has_method("is_point_in_water") and bool(arena.call("is_point_in_water", global_position))
-	var hydro_skimming := in_water and spd >= 280.0
-	if hydro_skimming:
-		var cr_lv := RunManager.get_trait_level("current_rider")
+	var hydro_skimming := in_water and spd >= 240.0
+	var cr_lv := RunManager.get_trait_level("current_rider")
+	if spd >= 340.0:
+		_high_speed_timer += delta
+	else:
+		_high_speed_timer = 0.0
+	var slipstream_active := hydro_skimming or (cr_lv > 0 and _high_speed_timer >= 0.28)
+	if slipstream_active:
 		var meta_skim := MetaManager.get_hydro_skim_bonus() if MetaManager != null and MetaManager.has_method("get_hydro_skim_bonus") else 0.0
-		var cr_spd: Array[float] = [0.0, 0.22, 0.28, 0.35]
+		var cr_spd: Array[float] = [0.0, 0.18, 0.24, 0.32]
 		if not _hydro_skim_boosted_this_launch:
 			_hydro_skim_boosted_this_launch = true
-			var boost_mult := 1.18 + meta_skim + cr_spd[clampi(cr_lv, 0, 3)] * 0.45
+			var base_skim := 1.18 if hydro_skimming else 1.0
+			var boost_mult := base_skim + (meta_skim if hydro_skimming else 0.0) + cr_spd[clampi(cr_lv, 0, 3)] * 0.55
 			var cap_spd := hero_data.max_launch_speed * (1.20 + meta_skim * 0.5 + cr_spd[clampi(cr_lv, 0, 3)] * 0.35)
 			velocity = velocity.normalized() * minf(spd * boost_mult, cap_spd)
 			spd = velocity.length()
+			if hydro_skimming:
+				VFXManager.spawn_damage_number(global_position + Vector2(0.0, -18.0), "HYDRO-SKIM!", Color(0.32, 0.96, 0.94), false)
+			elif cr_lv > 0:
+				VFXManager.spawn_damage_number(global_position + Vector2(0.0, -18.0), "SLIPSTREAM!", Color(0.45, 0.92, 1.0), false)
+		if hydro_skimming:
+			_canal_skim_time += delta
+			if not _canal_charge_granted_this_launch and _canal_skim_time >= 0.22:
+				_canal_charge_granted_this_launch = true
+				add_charge_tier(1)
+				VFXManager.spawn_damage_number(global_position + Vector2(0.0, -24.0), "CANAL +1 CHARGE!", Color(0.36, 0.98, 0.92), true)
+			if arena.has_method("get_water_flow_vector"):
+				var flow: Vector2 = arena.call("get_water_flow_vector", global_position)
+				if flow.length_squared() > 0.01:
+					velocity += flow * (95.0 * delta)
+					spd = velocity.length()
 		if cr_lv > 0:
 			_current_rider_empowered = true
 			if cr_lv >= 3 and _skim_fx_cd <= 0.0:
@@ -637,12 +691,22 @@ func _physics_process(delta: float) -> void:
 					for e_var in tree.get_nodes_in_group("enemies"):
 						if is_instance_valid(e_var) and e_var is Node2D and (e_var as Node2D).global_position.distance_to(global_position) <= 34.0 and e_var.has_method("apply_soak"):
 							e_var.call("apply_soak", 4.0)
-		var grace_w := MetaManager.get_tidal_grace_window() if MetaManager != null and MetaManager.has_method("get_tidal_grace_window") else 0.0
+		var grace_w := MetaManager.get_tidal_grace_window() if (hydro_skimming and MetaManager != null and MetaManager.has_method("get_tidal_grace_window")) else 0.0
 		if grace_w > 0.0:
 			_tidal_grace_timer = maxf(_tidal_grace_timer, grace_w)
 		if _skim_fx_cd <= 0.0:
 			_skim_fx_cd = 0.065
 			VFXManager.spawn_burst(global_position, Color(0.32, 0.96, 0.94), 3, 75.0, -velocity.normalized(), 55.0)
+
+	# Dragon-Tide Surge Ride (Zone 2 periodic tidal wave in canals!)
+	if arena != null and arena.has_method("is_point_in_tidal_surge") and bool(arena.call("is_point_in_tidal_surge", global_position)):
+		if not _tidal_surge_boosted_this_wave and spd >= 140.0:
+			_tidal_surge_boosted_this_wave = true
+			add_charge_tier(2)
+			velocity = velocity.normalized() * (hero_data.max_launch_speed * 1.22)
+			_tidal_grace_timer = maxf(_tidal_grace_timer, 0.35)
+			VFXManager.spawn_damage_number(global_position + Vector2(0.0, -26.0), "TIDAL SURGE +2!", Color(0.36, 1.0, 0.96), true)
+			VFXManager.spawn_burst(global_position, Color(0.45, 1.0, 0.98), 14, 175.0, Vector2.ZERO, 360.0)
 
 	# Short launch punch, then smooth controlled friction stopping cleanly after ~1-2 bounces
 	if _cruise_timer > 0.0:
@@ -845,15 +909,18 @@ func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2)
 				velocity *= 1.08
 	_last_bounce_clock = _elapsed_time
 
-	if collider != null and collider is Node and ((collider as Node).is_in_group("pillar") or (collider as Node).is_in_group("bumper")):
+	var is_pillar_or_bumper := collider != null and collider is Node and ((collider as Node).is_in_group("pillar") or (collider as Node).is_in_group("bumper"))
+	var is_chamfer_corner := absf(normal.x) > 0.35 and absf(normal.y) > 0.35
+	if is_pillar_or_bumper or is_chamfer_corner:
 		var pb_lv := RunManager.get_passive_level("pillar_breaker")
-		var meta_pb := MetaManager.get_pillar_impact_bonus() if MetaManager != null and MetaManager.has_method("get_pillar_impact_bonus") else 0.0
-		var pb_dmg: Array[float] = [0.0, 0.25, 0.40, 0.60]
+		var meta_pb := MetaManager.get_pillar_impact_bonus() if is_pillar_or_bumper and MetaManager != null and MetaManager.has_method("get_pillar_impact_bonus") else 0.0
+		var pb_dmg: Array[float] = [0.0, 0.20, 0.32, 0.46]
 		_pillar_empowered_bonus = maxf(_pillar_empowered_bonus, pb_dmg[clampi(pb_lv, 0, 3)] + meta_pb)
 		if pb_lv > 0:
 			var rad: float = [0.0, 36.0, 40.0, 44.0][clampi(pb_lv, 0, 3)]
-			var col_pos := (collider as Node2D).global_position if collider is Node2D else hit_pos
+			var col_pos := (collider as Node2D).global_position if (is_pillar_or_bumper and collider is Node2D) else hit_pos
 			VFXManager.spawn_shockwave_ring(col_pos, rad, Color(0.92, 0.72, 0.34), 0.24, 0.0, false)
+			VFXManager.spawn_damage_number(col_pos + Vector2(0.0, -18.0), "CORNER BREAK!" if is_chamfer_corner else "PILLAR BREAK!", Color(0.95, 0.76, 0.38), false)
 			var tree := get_tree()
 			if tree != null:
 				var tremor_dmg := RunManager.get_ram_damage(hero_data.base_ram_damage, charge_tier) * (0.45 + 0.15 * float(pb_lv))
@@ -863,6 +930,8 @@ func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2)
 							e_var.call("take_hit", tremor_dmg, ((e_var as Node2D).global_position - col_pos).normalized(), "pillar_tremor", true, 90.0, charge_tier, true)
 						if pb_lv >= 3 and e_var.has_method("apply_stun"):
 							e_var.call("apply_stun", 0.5)
+	if is_pillar_or_bumper and collider.has_method("on_player_pillar_bounce"):
+		collider.call("on_player_pillar_bounce", self)
 
 	# Record last 2 wall hit positions (used by Seismic Resonance fusion)
 	last_wall_hits.append(hit_pos)
@@ -1225,6 +1294,26 @@ func boost_speed(ratio: float) -> void:
 	_cruise_timer = maxf(_cruise_timer, 0.25)
 
 
+func grant_overblood_charge(lv: int) -> void:
+	var bonuses: Array[float] = [0.0, 0.15, 0.22, 0.30]
+	_overblood_bonus = maxf(_overblood_bonus, bonuses[clampi(lv, 0, 3)])
+	VFXManager.spawn_damage_number(global_position + Vector2(0.0, -24.0), "OVERBLOOD +%d%%!" % int(round(_overblood_bonus * 100.0)), Color(0.98, 0.26, 0.38), true)
+	VFXManager.spawn_burst(global_position, Color(0.96, 0.22, 0.34), 10, 130.0, Vector2.ZERO, 360.0)
+
+
+func try_refund_launch_shot() -> bool:
+	if _reap_refunded_this_launch:
+		return false
+	_reap_refunded_this_launch = true
+	launch_shots_left = mini(get_max_launch_shots() + 1, launch_shots_left + 1)
+	VFXManager.spawn_damage_number(global_position + Vector2(0.0, -22.0), "REAP +1 SHOT!", Color(1.0, 0.82, 0.28), true)
+	return true
+
+
+func reset_wave_mechanics() -> void:
+	_tidal_surge_boosted_this_wave = false
+
+
 func get_magnet_radius() -> float:
 	var base_rad := hero_data.magnet_radius if hero_data != null else 68.0
 	return base_rad + MetaManager.get_magnet_bonus()
@@ -1409,7 +1498,7 @@ func _update_visuals(_delta: float, real_delta: float) -> void:
 				Color(1.0, 1.0, 1.0, 0.55 + float(charge_tier) * 0.12),
 			])
 
-	if not _has_sprite_frames:
+	if not _has_sprite_frames or _oath_stacks > 0 or _overblood_bonus > 0.0:
 		queue_redraw()
 
 
@@ -1418,6 +1507,14 @@ func _draw() -> void:
 	draw_set_transform(Vector2(0.0, 12.0), 0.0, Vector2(1.0, 0.42))
 	draw_circle(Vector2.ZERO, 11.5, Color(0.02, 0.015, 0.025, 0.55))
 	draw_set_transform(Vector2.ZERO)
+
+	if _overblood_bonus > 0.0:
+		draw_arc(Vector2.ZERO, PLAYER_RADIUS + 4.5, 0.0, TAU, 20, Color(0.98, 0.24, 0.36, 0.85), 1.6)
+	if _oath_stacks > 0:
+		for oi in range(_oath_stacks):
+			var oang := _elapsed_time * 3.8 + float(oi) * (TAU / float(_oath_stacks))
+			var opos := Vector2.from_angle(oang) * (PLAYER_RADIUS + 6.5)
+			draw_circle(opos, 2.4, Color(1.0, 0.84, 0.32, 0.95))
 
 	# Clean fallback hero glyph ONLY if SpriteLibrary sprites are not loaded yet
 	if _has_sprite_frames:
