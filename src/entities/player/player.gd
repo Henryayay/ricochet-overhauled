@@ -805,14 +805,9 @@ func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2)
 	var dir := _clamp_anti_stall(reflected.normalized())
 	var can_trigger_fx := (_wall_bounce_fx_cd <= 0.0)
 
-	var overclock_lv := RunManager.get_trait_level("overclock_capacitor")
-	if RunManager.has_fusion("chrono_surge"):
-		overclock_lv = maxi(overclock_lv, 3)
-
 	var retention := minf(hero_data.wall_bounce_retention, 0.90)
 	if can_trigger_fx:
 		_launch_bounce_count += 1
-		var oc_bonus: float = [0.0, 0.06, 0.10, 0.14][clampi(overclock_lv, 0, 3)]
 
 		# Kip passive: Express Lane (+5%/bounce up to +15%)
 		var kip_bonus := 0.0
@@ -823,11 +818,11 @@ func _handle_wall_collision(collider: Object, hit_pos: Vector2, normal: Vector2)
 		var retention_passive := 0.0
 		if RunManager != null and RunManager.has_method("get_bounce_retention_bonus"):
 			retention_passive = float(RunManager.call("get_bounce_retention_bonus"))
-		retention = clampf(hero_data.wall_bounce_retention + oc_bonus + kip_bonus + retention_passive, 0.80, 1.04)
+		retention = clampf(hero_data.wall_bounce_retention + kip_bonus + retention_passive, 0.80, 1.04)
 		if _launch_bounce_count > 5:
 			retention = maxf(0.55, retention - 0.06 * float(_launch_bounce_count - 5))
 
-	var max_allowed_speed := hero_data.max_launch_speed * (1.16 if overclock_lv > 0 else 1.08)
+	var max_allowed_speed := hero_data.max_launch_speed * 1.08
 	var new_speed := clampf(prev_speed * retention, 0.0, max_allowed_speed)
 	velocity = dir * new_speed if new_speed > 14.0 else Vector2.ZERO
 

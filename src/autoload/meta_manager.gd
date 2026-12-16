@@ -9,11 +9,7 @@ const SETTINGS_PATH := "user://ricochet_zero_settings.json"
 const SAVE_VERSION := 4
 const TOWN_GRID_COLS := 20
 const TOWN_GRID_ROWS := 20
-const GRID_COLS := 4
-const GRID_ROWS := 4
-const GRID_SIZE := 16
 const MAX_BUILDING_TIER := 5
-const MAX_UPGRADE_LEVEL := 10 # Kept for legacy UI compatibility
 
 # Flattened curve: meaningful mastery without late-game god-mode stats
 const TIER_POWER: Array[float] = [0.0, 1.0, 2.0, 3.5, 5.5, 8.0]
@@ -92,20 +88,6 @@ var town_buildings: Dictionary = {}
 # Stored per-zone dictionaries: zone_id -> {"buildings": Dictionary, "completed": bool}
 var zones_data: Dictionary = {}
 
-# Legacy 16-slot array kept only for v2 migration compatibility
-var sanctuary_grid: Array = []
-
-# Kept for backward compatibility with legacy Blood Forge UI
-var upgrades: Dictionary = {
-	"damage": 0,
-	"ram": 0,
-	"max_hp": 0,
-	"crit": 0,
-	"greed": 0,
-	"focus": 0,
-	"magnet": 0,
-}
-
 
 func _init() -> void:
 	_init_empty_town()
@@ -128,9 +110,6 @@ func _init_empty_town() -> void:
 		"zone_1": {"buildings": {}, "completed": false},
 		"zone_2": {"buildings": {}, "completed": false},
 	}
-	sanctuary_grid.clear()
-	for _i in range(GRID_SIZE):
-		sanctuary_grid.append({})
 
 
 # ------------------------------------------------------------------------------
@@ -869,31 +848,12 @@ func can_afford_any_action() -> bool:
 
 
 # ------------------------------------------------------------------------------
-# Legacy 4x4 Plot Helpers (Mapped to Center Courtyard for Backward Compatibility)
+# Legacy 4x4 Plot Helpers (v2 Save Migration Only)
 # ------------------------------------------------------------------------------
 
 func _legacy_idx_to_tile(idx: int) -> Vector2i:
-	return Vector2i(8 + (idx % GRID_COLS), 8 + (idx / GRID_COLS))
-
-
-func is_valid_plot(idx: int) -> bool:
-	return idx >= 0 and idx < GRID_SIZE
-
-
-func is_plot_unlocked(idx: int) -> bool:
-	return is_valid_plot(idx) and is_tile_unlocked(_legacy_idx_to_tile(idx))
-
-
-func get_plot(idx: int) -> Dictionary:
-	return get_tile(_legacy_idx_to_tile(idx)) if is_valid_plot(idx) else {}
-
-
-func get_unlocked_plot_count() -> int:
-	return get_unlocked_tile_count()
-
-
-func get_empty_unlocked_plot_count() -> int:
-	return get_empty_unlocked_tile_count()
+	const LEGACY_GRID_COLS := 4
+	return Vector2i(8 + (idx % LEGACY_GRID_COLS), 8 + (idx / LEGACY_GRID_COLS))
 
 
 # ------------------------------------------------------------------------------
@@ -1132,83 +1092,7 @@ func record_run_result(wave_reached: int) -> void:
 
 
 # ------------------------------------------------------------------------------
-# Legacy Blood Forge Compatibility Shims
-# ------------------------------------------------------------------------------
-
-func get_upgrade_level(upgrade_id: String) -> int:
-	return int(upgrades.get(upgrade_id, 0))
-
-
-func get_upgrade_cost(upgrade_id: String) -> int:
-	var lv: int = get_upgrade_level(upgrade_id)
-	return 20 + lv * 25 + lv * lv * 5
-
-
-func get_upgrade_defs() -> Array[Dictionary]:
-	return [
-		{
-			"id": "damage",
-			"name": "FORGED EDGE",
-			"desc": "+8% Weapon Damage per Blacksmith Power",
-			"value_fmt": "+%d%% DMG" % int(round(get_damage_bonus() * 100.0)),
-			"color": Color(0.92, 0.36, 0.22),
-		},
-		{
-			"id": "ram",
-			"name": "IRON IMPACT",
-			"desc": "Dash Ram from Blacksmith & Tavern",
-			"value_fmt": "+%d%% RAM" % int(round(get_ram_bonus() * 100.0)),
-			"color": Color(0.95, 0.62, 0.22),
-		},
-		{
-			"id": "max_hp",
-			"name": "HEARTY RATIONS",
-			"desc": "Starting Max HP from Bakery & Church",
-			"value_fmt": "+%d HP" % get_max_hp_bonus(),
-			"color": Color(0.86, 0.22, 0.28),
-		},
-		{
-			"id": "crit",
-			"name": "EXECUTIONER",
-			"desc": "Crit Chance & DMG from Blacksmith",
-			"value_fmt": "%d%% CRIT" % int(round(get_crit_chance() * 100.0)),
-			"color": Color(0.96, 0.78, 0.28),
-		},
-		{
-			"id": "greed",
-			"name": "TOWN PROSPERITY",
-			"desc": "Loot & XP from Market + Town Liveliness",
-			"value_fmt": "+%d%% LOOT" % int(round((get_greed_multiplier() - 1.0) * 100.0)),
-			"color": Color(0.72, 0.56, 0.94),
-		},
-		{
-			"id": "focus",
-			"name": "TAVERN REFLEX",
-			"desc": "+0.30s Aim Focus at Tavern T4",
-			"value_fmt": "+%.2fs" % get_focus_bonus(),
-			"color": Color(0.42, 0.80, 0.90),
-		},
-	]
-
-
-func buy_upgrade(upgrade_id: String) -> bool:
-	if not upgrades.has(upgrade_id):
-		return false
-	var lv: int = get_upgrade_level(upgrade_id)
-	if lv >= MAX_UPGRADE_LEVEL:
-		return false
-	var cost: int = get_upgrade_cost(upgrade_id)
-	if relic_shards < cost:
-		return false
-	relic_shards -= cost
-	upgrades[upgrade_id] = lv + 1
-	save_data()
-	currencies_changed.emit()
-	return true
-
-
-# ------------------------------------------------------------------------------
-# Persistence (save_version = 3 with graceful v2 -> v3 migration)
+# Persistence (save_version = 4 with v2 -> v4 migration)
 # ------------------------------------------------------------------------------
 
 func save_data() -> void:
@@ -1227,7 +1111,6 @@ func save_data() -> void:
 		"unlocked_zones": unlocked_zones,
 		"pinned_rare_rune_id": pinned_rare_rune_id,
 		"zones_data": zones_data,
-		"upgrades": upgrades,
 	}
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file == null:
@@ -1258,12 +1141,6 @@ func load_data() -> void:
 		selected_hero_id = "kip"
 	best_wave = maxi(0, int(data.get("best_wave", 0)))
 	total_runs = maxi(0, int(data.get("total_runs", 0)))
-
-	var loaded_upgrades: Variant = data.get("upgrades", {})
-	if typeof(loaded_upgrades) == TYPE_DICTIONARY:
-		var up_dict: Dictionary = loaded_upgrades
-		for key in upgrades.keys():
-			upgrades[key] = clampi(int(up_dict.get(key, 0)), 0, MAX_UPGRADE_LEVEL)
 
 	if loaded_version >= 3:
 		active_zone_id = str(data.get("active_zone_id", "zone_1"))
@@ -1302,10 +1179,11 @@ func load_data() -> void:
 		_refresh_zone_unlocks()
 	elif loaded_version == 2:
 		# Migrate 4x4 sanctuary_grid into center of 20x20 grid (x: 8..11, y: 8..11) and remap old IDs
+		const LEGACY_GRID_SIZE := 16
 		var raw_grid: Variant = data.get("sanctuary_grid", [])
 		if typeof(raw_grid) == TYPE_ARRAY:
 			var arr: Array = raw_grid
-			for i in range(mini(GRID_SIZE, arr.size())):
+			for i in range(mini(LEGACY_GRID_SIZE, arr.size())):
 				var entry: Variant = arr[i]
 				if typeof(entry) == TYPE_DICTIONARY:
 					var cell_dict: Dictionary = entry
@@ -1344,8 +1222,6 @@ func reset_all_progress() -> void:
 	total_runs = 0
 	active_zone_id = "zone_1"
 	unlocked_zones = ["zone_1"]
-	for key in upgrades.keys():
-		upgrades[key] = 0
 	_init_empty_town()
 	save_data()
 	sanctuary_changed.emit()

@@ -233,9 +233,8 @@ static func _get_forged_frame_tex(kind: String) -> ImageTexture:
 				img.set_pixel(x, y, col_inner)
 				continue
 
-			# Subtle forged dark-stone masonry interior
-			var checker := ((x + y * 2) % 4 == 0)
-			img.set_pixel(x, y, col_fill_alt if checker else col_fill)
+			# Clean rich dark-stone interior (no stretched 9-slice checker stripes!)
+			img.set_pixel(x, y, col_fill)
 
 	# Crisp 2x2 tarnished rivets inset cleanly inside the notched corners
 	for pt in [Vector2i(5, 5), Vector2i(sz - 7, 5)]:
@@ -606,11 +605,12 @@ static func apply_button_style(
 		return
 	btn.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	btn.focus_mode = Control.FOCUS_NONE
+	btn.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 	var safe_size := maxi(font_size, 10)
-	var pad_h := 8 if safe_size <= 10 else 12
-	var pad_v := 4 if safe_size <= 10 else 6
+	var pad_h := 6 if safe_size <= 10 else 10
+	var pad_v := 3 if safe_size <= 10 else 5
 
 	btn.add_theme_stylebox_override("normal", make_button_box(kind, pad_h, pad_v, "normal", radius))
 	btn.add_theme_stylebox_override("hover", make_button_box(kind, pad_h, pad_v, "hover", radius))
@@ -962,10 +962,14 @@ static func make_icon_badge(
 	if tex != null:
 		var tr := TextureRect.new()
 		tr.texture = tex
-		var inset := 3 if size_px >= 28 else 2
-		var bottom_pad := (inset + 4) if has_pips else inset
-		tr.position = Vector2(inset, inset)
-		tr.size = Vector2(size_px - inset * 2, maxi(size_px - inset - bottom_pad, 10))
+		var pad_h := 5 if size_px >= 34 else 4
+		var pad_top := 4 if size_px >= 34 else 3
+		var pad_bot := (pad_top + 5) if has_pips else pad_top
+		tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+		tr.offset_left = float(pad_h)
+		tr.offset_right = -float(pad_h)
+		tr.offset_top = float(pad_top)
+		tr.offset_bottom = -float(pad_bot)
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST

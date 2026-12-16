@@ -1111,7 +1111,7 @@ func _spawn_splitter_minions() -> void:
 	var root := get_entities_root()
 	if root == null:
 		return
-	var bat_script: Script = load("res://src/entities/enemies/shadow_bat.gd")
+	var bat_script: Script = load("res://src/entities/enemies/sector_1/shadow_bat.gd")
 	if bat_script == null:
 		return
 	for side in [-1.0, 1.0]:

@@ -518,45 +518,43 @@ func _draw_decals(canvas: Node2D) -> void:
 
 
 func _draw_dynamic_fx(canvas: Node2D) -> void:
-	# 1. Animated shallow water current shimmer along aqueduct rectangles & Bagua ring
-	var wave := fmod(_anim_time * 36.0, 36.0)
-	for rect in WATER_RECTS:
-		canvas.draw_rect(rect, Color(0.12, 0.72, 0.78, 0.10))
-		if rect.size.x >= rect.size.y:
-			# Horizontal flow chevrons
-			var cy := rect.get_center().y
-			var x := rect.position.x + wave
-			while x < rect.end.x - 10.0:
-				canvas.draw_line(Vector2(x, cy - 3.0), Vector2(x + 5.0, cy), Color(0.68, 0.98, 0.96, 0.24), 1.1)
-				canvas.draw_line(Vector2(x, cy + 3.0), Vector2(x + 5.0, cy), Color(0.68, 0.98, 0.96, 0.24), 1.1)
-				x += 36.0
-		else:
-			# Vertical southward flow chevrons
-			var cx := rect.get_center().x
-			var y := rect.position.y + wave
-			while y < rect.end.y - 10.0:
-				canvas.draw_line(Vector2(cx - 4.0, y), Vector2(cx, y + 5.0), Color(0.68, 0.98, 0.96, 0.24), 1.1)
-				canvas.draw_line(Vector2(cx + 4.0, y), Vector2(cx, y + 5.0), Color(0.68, 0.98, 0.96, 0.24), 1.1)
-				y += 36.0
+	# 1. Delicate animated water shimmer ripples strictly aligned with bg_sector2_arena.png's painted canals!
+	var canal_paths: Array[Array] = [
+		[Vector2(130.0, 82.0), Vector2(130.0, 114.0), Vector2(84.0, 162.0), Vector2(84.0, 476.0), Vector2(130.0, 524.0), Vector2(130.0, 588.0)],
+		[Vector2(230.0, 82.0), Vector2(230.0, 114.0), Vector2(276.0, 162.0), Vector2(276.0, 476.0), Vector2(230.0, 524.0), Vector2(230.0, 588.0)],
+	]
+	for path_pts in canal_paths:
+		var seg_phase := fmod(_anim_time * 32.0, 44.0)
+		for s_idx in range(path_pts.size() - 1):
+			var p0: Vector2 = path_pts[s_idx]
+			var p1: Vector2 = path_pts[s_idx + 1]
+			var seg_len := p0.distance_to(p1)
+			if seg_len < 4.0:
+				continue
+			var dir := (p1 - p0) / seg_len
+			var d := seg_phase
+			while d < seg_len - 4.0:
+				var sp := p0 + dir * d
+				canvas.draw_line(sp, sp + dir * 5.0, Color(0.72, 0.98, 0.96, 0.34), 1.3)
+				d += 44.0
 
-	# Bagua circular basin shimmer
+	# Subtle animated foam rings at the two dragon spout waterfalls
+	var spout_p := 0.5 + 0.5 * sin(_anim_time * 5.5)
+	for sx in [130.0, 230.0]:
+		canvas.draw_arc(Vector2(sx, 96.0), 5.0 + spout_p * 3.0, 0.0, TAU, 14, Color(0.80, 1.0, 0.98, 0.28 * (1.0 - spout_p * 0.4)), 1.2)
+
+	# Bagua circular basin gentle surface sparkle
 	var ring_pulse := 0.5 + 0.5 * sin(_anim_time * 2.8)
-	canvas.draw_arc(BAGUA_POOL_CENTER, (BAGUA_POOL_INNER_R + BAGUA_POOL_OUTER_R) * 0.5, 0.0, TAU, 36, Color(0.32, 0.94, 0.92, 0.14 + 0.08 * ring_pulse), 14.0)
-	canvas.draw_arc(BAGUA_POOL_CENTER, BAGUA_POOL_INNER_R + 3.0, 0.0, TAU, 28, Color(0.75, 1.0, 0.98, 0.20 + 0.10 * ring_pulse), 1.2)
+	canvas.draw_arc(Vector2(180.0, 312.0), 44.0, _anim_time * 0.6, _anim_time * 0.6 + 1.1, 14, Color(0.75, 1.0, 0.98, 0.22 + 0.10 * ring_pulse), 1.3)
+	canvas.draw_arc(Vector2(180.0, 312.0), 44.0, _anim_time * 0.6 + PI, _anim_time * 0.6 + PI + 1.1, 14, Color(0.75, 1.0, 0.98, 0.22 + 0.10 * ring_pulse), 1.3)
 
-	# 2. Corner jade temple lantern halos on the 4 chamfered corners
+	# 2. Warm flickering amber corner temple lantern glow pools matching bg_sector2_arena.png lanterns!
+	for lpos in [Vector2(72.0, 86.0), Vector2(288.0, 86.0), Vector2(72.0, 558.0), Vector2(288.0, 558.0)]:
+		var flicker := 0.88 + 0.12 * sin(_anim_time * 7.2 + lpos.x * 0.05 + lpos.y * 0.03)
+		canvas.draw_circle(lpos, 40.0 * flicker, Color(1.0, 0.68, 0.28, 0.065 * flicker))
+		canvas.draw_circle(lpos, 16.0 * flicker, Color(1.0, 0.84, 0.44, 0.11 * flicker))
+
 	if _arena_poly.size() >= 8:
-		var center := ARENA_RECT.get_center()
-		for idx in [1, 3, 5, 7]:
-			var a: Vector2 = _arena_poly[idx]
-			var b: Vector2 = _arena_poly[(idx + 1) % _arena_poly.size()]
-			var mid := (a + b) * 0.5
-			var inward := (center - mid).normalized()
-			var flicker := 0.88 + 0.12 * sin(_anim_time * 7.5 + float(idx) * 2.1)
-			var lpos := mid + inward * 14.0
-			canvas.draw_circle(lpos, 46.0 * flicker, Color(0.20, 0.92, 0.86, 0.05 * flicker))
-			canvas.draw_circle(lpos, 18.0 * flicker, Color(0.45, 1.0, 0.92, 0.10 * flicker))
-
 		if _blood_moon_active:
 			var bm_pulse := 0.55 + 0.45 * sin(_anim_time * 4.2)
 			canvas.draw_colored_polygon(_arena_poly, Color(0.10, 0.52, 0.58, 0.10 + 0.05 * bm_pulse))

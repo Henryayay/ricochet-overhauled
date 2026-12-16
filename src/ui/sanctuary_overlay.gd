@@ -26,15 +26,18 @@ var _vp_container: SubViewportContainer
 var _sub_viewport: SubViewport
 var _town_world: Node2D
 
-# Minimal Floating Corner Pills
+# Minimal Floating Corner Pills (Zone travel happens ONLY via the physical portal in the map!)
 var _portal_btn: Button
-var _zone_btn: Button
 var _bonuses_btn: Button
 var _bonuses_popover: PanelContainer
 var _bonuses_vbox: VBoxContainer
 var _zoom_lbl: Label
 var _build_fab: Button
 var _build_fab_dot: Panel
+
+# Dedicated Physical Zone Crossing Cinematic Overlay
+var _travel_overlay: _ZoneTravelOverlay = null
+var _is_traveling: bool = false
 
 # Auto-fading Toast
 var _toast_panel: PanelContainer
@@ -62,7 +65,7 @@ var _inspect_drawer: PanelContainer
 var _inspect_vbox: VBoxContainer
 var _drawer_tween: Tween = null
 
-# Selection & Drag State
+# Selection, Drag & Multi-Touch Pinch State
 var _selected_cell: Vector2i = Vector2i(8, 9)
 var _left_down: bool = false
 var _right_pan_down: bool = false
@@ -70,6 +73,11 @@ var _drag_mode: String = "none" # "none" | "pan" | "building"
 var _press_pos: Vector2 = Vector2.ZERO
 var _last_drag_pos: Vector2 = Vector2.ZERO
 var _press_tile: Vector2i = Vector2i(-1, -1)
+var _active_touches: Dictionary = {} # touch_index: int -> Vector2
+var _pinch_active: bool = false
+var _pinch_prev_dist: float = 0.0
+var _pinch_prev_mid: Vector2 = Vector2.ZERO
+var _touch_suppress_mouse_until_msec: int = 0
 
 
 func _ready() -> void:
@@ -86,6 +94,11 @@ func activate_view() -> void:
 	_left_down = false
 	_right_pan_down = false
 	_drag_mode = "none"
+	_active_touches.clear()
+	_pinch_active = false
+	_is_traveling = false
+	if _travel_overlay != null:
+		_travel_overlay.visible = false
 	_bonuses_popover.visible = false
 	_set_drawer_mode("none", false)
 	_sync_viewport_size()
@@ -102,6 +115,11 @@ func deactivate_view() -> void:
 	_left_down = false
 	_right_pan_down = false
 	_drag_mode = "none"
+	_active_touches.clear()
+	_pinch_active = false
+	_is_traveling = false
+	if _travel_overlay != null:
+		_travel_overlay.visible = false
 	if _sub_viewport != null:
 		_sub_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if _town_world != null:
@@ -190,21 +208,14 @@ func _build_ui() -> void:
 
 	_portal_btn = Button.new()
 	_portal_btn.text = "Gate 0/6"
-	_portal_btn.custom_minimum_size = Vector2(74, 26)
+	_portal_btn.custom_minimum_size = Vector2(78, 26)
 	UITheme.apply_button_style(_portal_btn, "iron", UITheme.TEXT_PRIMARY, 10, 5)
 	_portal_btn.pressed.connect(_on_portal_pressed)
 	tl_row.add_child(_portal_btn)
 
-	_zone_btn = Button.new()
-	_zone_btn.text = "Ironhaven"
-	_zone_btn.custom_minimum_size = Vector2(76, 26)
-	UITheme.apply_button_style(_zone_btn, "iron", UITheme.GOLD_BRIGHT, 10, 5)
-	_zone_btn.pressed.connect(_on_zone_switch_pressed)
-	tl_row.add_child(_zone_btn)
-
 	_bonuses_btn = Button.new()
 	_bonuses_btn.text = "Bonuses"
-	_bonuses_btn.custom_minimum_size = Vector2(70, 26)
+	_bonuses_btn.custom_minimum_size = Vector2(72, 26)
 	UITheme.apply_button_style(_bonuses_btn, "iron", UITheme.TEXT_PRIMARY, 10, 5)
 	_bonuses_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
@@ -229,42 +240,45 @@ func _build_ui() -> void:
 	_bonuses_vbox.add_theme_constant_override("separation", 5)
 	_bonuses_popover.add_child(_bonuses_vbox)
 
-	# Top-Right: Slim Vertical Translucent Zoom Pill (borderless inner controls)
+	# Top-Right: Crisp Centered Translucent Zoom Pill
 	var zoom_card := PanelContainer.new()
 	zoom_card.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	zoom_card.offset_left = -38
+	zoom_card.offset_left = -44
 	zoom_card.offset_right = -10
 	zoom_card.offset_top = 10
-	zoom_card.offset_bottom = 118
-	UITheme.apply_surface_style(zoom_card, "glass", 10, 3, 5)
+	zoom_card.offset_bottom = 122
+	UITheme.apply_surface_style(zoom_card, "glass", 6, 3, 5)
 	hud.add_child(zoom_card)
 
 	var zoom_col := VBoxContainer.new()
 	zoom_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	zoom_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	zoom_col.add_theme_constant_override("separation", 2)
 	zoom_card.add_child(zoom_col)
 
 	var zoom_specs := [
 		{"txt": "+", "fn": func() -> void: _step_zoom(1.22)},
-		{"txt": "−", "fn": func() -> void: _step_zoom(0.82)},
-		{"txt": "⌖", "fn": _on_reset_camera_pressed},
+		{"txt": "-", "fn": func() -> void: _step_zoom(0.82)},
+		{"txt": "◎", "fn": _on_reset_camera_pressed},
 	]
 	for z_idx in range(zoom_specs.size()):
 		var spec: Dictionary = zoom_specs[z_idx]
 		var zb := Button.new()
 		zb.text = str(spec["txt"])
-		zb.custom_minimum_size = Vector2(24, 24)
+		zb.custom_minimum_size = Vector2(26, 24)
+		zb.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		zb.alignment = HORIZONTAL_ALIGNMENT_CENTER
 		zb.focus_mode = Control.FOCUS_NONE
 		zb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		zb.add_theme_font_override("font", UITheme.get_ui_bold_font())
-		zb.add_theme_font_size_override("font_size", 12)
+		zb.add_theme_font_size_override("font_size", 13)
 		zb.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
 		zb.add_theme_color_override("font_hover_color", UITheme.GOLD_BRIGHT)
 		zb.add_theme_color_override("font_pressed_color", UITheme.GOLD)
 		zb.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 		var z_hov := StyleBoxFlat.new()
 		z_hov.bg_color = Color(1.0, 1.0, 1.0, 0.09)
-		z_hov.set_corner_radius_all(5)
+		z_hov.set_corner_radius_all(4)
 		zb.add_theme_stylebox_override("hover", z_hov)
 		zb.add_theme_stylebox_override("pressed", z_hov)
 		zb.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
@@ -273,7 +287,7 @@ func _build_ui() -> void:
 		zoom_col.add_child(zb)
 		if z_idx < zoom_specs.size() - 1:
 			var z_sep := ColorRect.new()
-			z_sep.custom_minimum_size = Vector2(14, 1)
+			z_sep.custom_minimum_size = Vector2(18, 1)
 			z_sep.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			z_sep.color = UITheme.BORDER_SUBTLE
 			z_sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -282,7 +296,8 @@ func _build_ui() -> void:
 	_zoom_lbl = Label.new()
 	_zoom_lbl.text = "0.8x"
 	_zoom_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	UITheme.apply_ui_label(_zoom_lbl, 8, UITheme.TEXT_MUTED, true)
+	_zoom_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_ui_label(_zoom_lbl, 8, UITheme.TEXT_SECONDARY, true)
 	zoom_col.add_child(_zoom_lbl)
 
 	# Top-Center Auto-Fading Feedback Toast
@@ -316,8 +331,8 @@ func _build_ui() -> void:
 	)
 	hud.add_child(_build_fab)
 
-	_build_fab_dot = UITheme.make_circle_dot(7, UITheme.GOLD_BRIGHT)
-	_build_fab_dot.position = Vector2(86, 4)
+	_build_fab_dot = UITheme.make_circle_dot(8, UITheme.GOLD_BRIGHT)
+	_build_fab_dot.position = Vector2(91, -3)
 	_build_fab_dot.visible = false
 	_build_fab.add_child(_build_fab_dot)
 
@@ -325,28 +340,38 @@ func _build_ui() -> void:
 	_build_build_drawer(hud)
 	_build_inspect_drawer(hud)
 
+	# 4. Full-Viewport Physical Zone Travel Cinematic Overlay (hidden until crossing gate)
+	_travel_overlay = _ZoneTravelOverlay.new()
+	_travel_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_travel_overlay.visible = false
+	add_child(_travel_overlay)
+
 
 func _build_build_drawer(parent: Control) -> void:
 	_build_drawer = PanelContainer.new()
 	_build_drawer.position = Vector2(0, 566)
 	_build_drawer.custom_minimum_size = Vector2(360, 238)
 	_build_drawer.size = Vector2(360, 238)
+	_build_drawer.clip_contents = true
 	_build_drawer.visible = false
 	_build_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
-	UITheme.apply_forged_panel(_build_drawer, "drawer", 12, 10)
+	UITheme.apply_forged_panel(_build_drawer, "drawer", 10, 10)
 	parent.add_child(_build_drawer)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 8)
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 7)
 	_build_drawer.add_child(vbox)
 
 	# Header row
 	var hdr := HBoxContainer.new()
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(hdr)
 
 	_build_plot_lbl = Label.new()
 	_build_plot_lbl.text = "SANCTUARY PLOT"
 	_build_plot_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_build_plot_lbl.clip_text = true
 	UITheme.apply_arcade_sub_label(_build_plot_lbl, 13, UITheme.GOLD_BRIGHT)
 	hdr.add_child(_build_plot_lbl)
 
@@ -360,52 +385,65 @@ func _build_build_drawer(parent: Control) -> void:
 	)
 	hdr.add_child(close_btn)
 
-	# Row 1: 6 Horizontal Trade Selector Tiles (rebuilt dynamically per active zone!)
+	# Row 1: 6 Horizontal Trade Selector Tiles — sized cleanly to fit 340px inner width with ZERO clipping!
 	_trade_row = HBoxContainer.new()
-	_trade_row.add_theme_constant_override("separation", 4)
+	_trade_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trade_row.add_theme_constant_override("separation", 3)
 	vbox.add_child(_trade_row)
 	_rebuild_build_trade_row()
 
-	# Row 2: Live Pre-Purchase Preview Card (generous bottom padding so CTA never clips)
+	# Row 2: Live Pre-Purchase Preview Card (strictly fits 340px width with clean wrapping!)
 	var prev_card := PanelContainer.new()
-	UITheme.apply_surface_style(prev_card, "subtle", 5, 10, 9)
+	prev_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_surface_style(prev_card, "subtle", 5, 9, 8)
 	vbox.add_child(prev_card)
 
 	var pv := VBoxContainer.new()
+	pv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pv.add_theme_constant_override("separation", 5)
 	prev_card.add_child(pv)
 
 	var p_top := HBoxContainer.new()
+	p_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_top.add_theme_constant_override("separation", 6)
 	pv.add_child(p_top)
 
 	_preview_name_lbl = Label.new()
 	_preview_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.apply_arcade_sub_label(_preview_name_lbl, 14, UITheme.TEXT_PRIMARY)
+	_preview_name_lbl.custom_minimum_size = Vector2(0, 0)
+	_preview_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UITheme.apply_arcade_sub_label(_preview_name_lbl, 12, UITheme.TEXT_PRIMARY)
 	p_top.add_child(_preview_name_lbl)
 
 	_preview_tier_chip_host = HBoxContainer.new()
+	_preview_tier_chip_host.size_flags_horizontal = Control.SIZE_SHRINK_END
 	p_top.add_child(_preview_tier_chip_host)
 
 	_preview_summary_lbl = Label.new()
-	_preview_summary_lbl.custom_minimum_size = Vector2(316, 0)
+	_preview_summary_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preview_summary_lbl.custom_minimum_size = Vector2(0, 0)
 	_preview_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UITheme.apply_body_label(_preview_summary_lbl, 11, UITheme.TEXT_SECONDARY)
+	UITheme.apply_body_label(_preview_summary_lbl, 10, UITheme.TEXT_SECONDARY)
 	pv.add_child(_preview_summary_lbl)
 
 	var p_bot := HBoxContainer.new()
-	p_bot.add_theme_constant_override("separation", 8)
+	p_bot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p_bot.add_theme_constant_override("separation", 6)
 	pv.add_child(p_bot)
 
 	_preview_highlight_lbl = Label.new()
 	_preview_highlight_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preview_highlight_lbl.custom_minimum_size = Vector2(0, 0)
+	_preview_highlight_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_preview_highlight_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	UITheme.apply_ui_label(_preview_highlight_lbl, 10, UITheme.GOLD_BRIGHT, true)
+	UITheme.apply_ui_label(_preview_highlight_lbl, 9, UITheme.GOLD_BRIGHT, true)
 	p_bot.add_child(_preview_highlight_lbl)
 
 	_preview_confirm_btn = Button.new()
 	_preview_confirm_btn.text = ""
-	_preview_confirm_btn.custom_minimum_size = Vector2(118, 32)
+	_preview_confirm_btn.custom_minimum_size = Vector2(106, 32)
+	_preview_confirm_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_preview_confirm_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_preview_confirm_btn.pressed.connect(func() -> void:
 		confirm_build_selected()
 	)
@@ -458,7 +496,7 @@ func _rebuild_build_trade_row() -> void:
 
 		var tb := Button.new()
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.custom_minimum_size = Vector2(52, 74)
+		tb.custom_minimum_size = Vector2(46, 70)
 		tb.text = ""
 		tb.focus_mode = Control.FOCUS_NONE
 		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -472,7 +510,7 @@ func _rebuild_build_trade_row() -> void:
 		tb.add_child(tv)
 
 		var stage := Control.new()
-		stage.custom_minimum_size = Vector2(44, 42)
+		stage.custom_minimum_size = Vector2(40, 38)
 		stage.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tv.add_child(stage)
@@ -506,7 +544,7 @@ func _rebuild_build_trade_row() -> void:
 		n_lbl.text = short_name
 		n_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		UITheme.apply_ui_label(n_lbl, 8, UITheme.TEXT_PRIMARY, true)
+		UITheme.apply_ui_label(n_lbl, 7 if short_name.length() > 6 else 8, UITheme.TEXT_PRIMARY, true)
 		tv.add_child(n_lbl)
 
 		var cost_row := HBoxContainer.new()
@@ -553,10 +591,11 @@ func _build_inspect_drawer(parent: Control) -> void:
 
 func open_build_drawer(preview_btype: String = "") -> void:
 	_bonuses_popover.visible = false
-	if preview_btype != "" and MetaManager.VALID_BUILDING_IDS.has(preview_btype):
+	var valid_ids := MetaManager.get_valid_building_ids(MetaManager.active_zone_id)
+	if preview_btype != "" and valid_ids.has(preview_btype):
 		_preview_btype = preview_btype
-	elif not MetaManager.VALID_BUILDING_IDS.has(_preview_btype):
-		_preview_btype = "forge"
+	elif not valid_ids.has(_preview_btype):
+		_preview_btype = valid_ids[0] if not valid_ids.is_empty() else "forge"
 	_refresh_build_drawer()
 	_set_drawer_mode("build", true)
 
@@ -574,7 +613,7 @@ func close_drawers() -> void:
 
 
 func select_preview_building(btype: String) -> void:
-	if not MetaManager.VALID_BUILDING_IDS.has(btype):
+	if not MetaManager.get_valid_building_ids(MetaManager.active_zone_id).has(btype):
 		return
 	_preview_btype = btype
 	_refresh_build_drawer()
@@ -689,22 +728,11 @@ func _refresh_pills() -> void:
 	var total_trades := MetaManager.get_valid_building_ids(MetaManager.active_zone_id).size()
 	if _portal_btn != null:
 		if MetaManager.is_zone_complete():
-			_portal_btn.text = "Portal Ready!"
+			_portal_btn.text = "T5 Done!"
 			UITheme.apply_button_style(_portal_btn, "gold", Color(1.0, 0.98, 0.88), 10, 5)
 		else:
-			_portal_btn.text = "Gate %d/%d" % [done_cnt, total_trades]
+			_portal_btn.text = "Landmarks %d/%d" % [done_cnt, total_trades]
 			UITheme.apply_button_style(_portal_btn, "iron", UITheme.TEXT_PRIMARY, 10, 5)
-	if _zone_btn != null:
-		var z2 := MetaManager.is_zone_2_unlocked()
-		if MetaManager.active_zone_id == "zone_2":
-			_zone_btn.text = "Yunshui"
-			UITheme.apply_button_style(_zone_btn, "gold", Color(0.55, 0.98, 0.94), 10, 5)
-		elif z2:
-			_zone_btn.text = "Ironhaven"
-			UITheme.apply_button_style(_zone_btn, "iron", UITheme.GOLD_BRIGHT, 10, 5)
-		else:
-			_zone_btn.text = "Zone 2 Lock"
-			UITheme.apply_button_style(_zone_btn, "iron", UITheme.TEXT_MUTED, 10, 5)
 	if _bonuses_btn != null:
 		var pop_open := _bonuses_popover != null and _bonuses_popover.visible
 		UITheme.apply_button_style(_bonuses_btn, "gold" if pop_open else "iron", Color(1.0, 0.98, 0.90) if pop_open else UITheme.TEXT_PRIMARY, 10, 5)
@@ -834,7 +862,8 @@ func _refresh_build_drawer() -> void:
 
 		var n_lbl := tb.find_child("NameLbl", true, false) as Label
 		if n_lbl != null:
-			UITheme.apply_ui_label(n_lbl, 8, bcol.lightened(0.28) if is_sel else (UITheme.TEXT_PRIMARY if affordable else UITheme.TEXT_MUTED), true)
+			var n_sz := 7 if n_lbl.text.length() > 6 else 8
+			UITheme.apply_ui_label(n_lbl, n_sz, bcol.lightened(0.28) if is_sel else (UITheme.TEXT_PRIMARY if affordable else UITheme.TEXT_MUTED), true)
 		var c_lbl := tb.find_child("CostLbl", true, false) as Label
 		if c_lbl != null:
 			c_lbl.text = "%d" % cost
@@ -847,8 +876,8 @@ func _refresh_build_drawer() -> void:
 	var max_t := MetaManager.get_building_max_tier(_preview_btype)
 	var t1_name := MetaManager.get_building_tier_name(_preview_btype, 1)
 
-	_preview_name_lbl.text = "%s  •  %s" % [str(pdef.get("name", _preview_btype.capitalize())), t1_name]
-	UITheme.apply_arcade_sub_label(_preview_name_lbl, 14, pcol.lightened(0.26))
+	_preview_name_lbl.text = "%s • %s" % [str(pdef.get("name", _preview_btype.capitalize())), t1_name]
+	UITheme.apply_arcade_sub_label(_preview_name_lbl, 12, pcol.lightened(0.26))
 
 	for c in _preview_tier_chip_host.get_children():
 		c.queue_free()
@@ -949,9 +978,10 @@ func _refresh_inspector_drawer(cell: Vector2i) -> void:
 	)
 	top.add_child(close_btn)
 
-	# Concise effect line
+	# Concise effect line (responsive wrapping inside 360px drawer)
 	var desc_lbl := Label.new()
-	desc_lbl.custom_minimum_size = Vector2(312, 0)
+	desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	desc_lbl.custom_minimum_size = Vector2(0, 0)
 	desc_lbl.text = str(def.get("summary", def.get("short_role", "")))
 	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	UITheme.apply_body_label(desc_lbl, 11, UITheme.TEXT_SECONDARY)
@@ -1090,52 +1120,190 @@ func _on_salvage_pressed(cell: Vector2i) -> void:
 		refresh_all()
 
 
-func _on_zone_switch_pressed() -> void:
-	if not MetaManager.is_zone_2_unlocked():
-		AudioManager.play_ui_click()
+func trigger_zone_portal_travel(instant_for_test: bool = false) -> bool:
+	if _is_traveling or _town_world == null:
+		return false
+	if MetaManager.active_zone_id == "zone_1" and not MetaManager.is_zone_2_unlocked():
+		AudioManager.play_shield_block()
 		var t3 := MetaManager.get_zone_t3_count("zone_1")
-		_show_toast("Beat F10 (Best F%d) + 3x T3 Trades (%d/3) for Zone 2!" % [MetaManager.best_wave, t3], UITheme.GOLD_BRIGHT)
-		return
-	var next_zone := "zone_2" if MetaManager.active_zone_id == "zone_1" else "zone_1"
-	MetaManager.switch_zone(next_zone)
-	AudioManager.play_level_up()
-	_selected_cell = _find_default_selection()
-	_rebuild_build_trade_row()
-	if _town_world != null:
+		_town_world.focus_waygate()
+		_refresh_zoom_label()
+		_show_toast("Portal Sealed: Beat F10 (F%d/10) + 3x T3 (%d/3)" % [MetaManager.best_wave, t3], UITheme.GOLD_BRIGHT)
+		return false
+
+	var from_zone := MetaManager.active_zone_id
+	var next_zone := "zone_2" if from_zone == "zone_1" else "zone_1"
+	close_drawers()
+	_bonuses_popover.visible = false
+
+	if instant_for_test:
+		MetaManager.switch_zone(next_zone)
+		_selected_cell = _find_default_selection()
+		_rebuild_build_trade_row()
 		_town_world.reset_camera()
 		_town_world.rebuild_town()
-	_show_toast("Entered %s" % MetaManager.get_zone_display_name(next_zone), UITheme.CYAN)
-	sanctuary_updated.emit()
-	refresh_all()
+		sanctuary_updated.emit()
+		refresh_all()
+		return true
+
+	_is_traveling = true
+	_left_down = false
+	_right_pan_down = false
+	_drag_mode = "none"
+	_active_touches.clear()
+	_pinch_active = false
+	AudioManager.play_level_up()
+
+	var hero_id := MetaManager.selected_hero_id
+	var wg_pos: Vector2 = _town_world.get_zone_portal_world_pos()
+	# Phase 1: Camera glides & zooms into the physical portal while the hero walks through the arch
+	_town_world.animate_camera_to(wg_pos + Vector2(0.0, -34.0), 1.12, 0.55)
+	_town_world.play_travel_hero_enter(hero_id, 0.55)
+
+	if _travel_overlay != null:
+		_travel_overlay.start_journey(from_zone, next_zone, hero_id, func() -> void:
+			# Midpoint swap while mist veil covers screen: physically arrive in destination zone!
+			MetaManager.switch_zone(next_zone)
+			_selected_cell = _find_default_selection()
+			_rebuild_build_trade_row()
+			if _town_world != null:
+				_town_world.rebuild_town()
+				var arr_pos: Vector2 = _town_world.get_zone_portal_world_pos()
+				_town_world.camera.position = arr_pos + Vector2(0.0, -34.0)
+				_town_world.camera.zoom = Vector2(1.10, 1.10)
+				_town_world._target_zoom = 1.10
+				_town_world.play_travel_hero_exit(hero_id, 0.65)
+			sanctuary_updated.emit()
+			refresh_all()
+		, func() -> void:
+			# Phase 3 complete: glide smoothly from arrival portal to town plaza!
+			_is_traveling = false
+			if _town_world != null:
+				_town_world.animate_camera_to(Vector2(10.0 * 64.0, 10.0 * 64.0), TOWN_WORLD_SCRIPT.DEFAULT_ZOOM, 0.55)
+			_refresh_zoom_label()
+			_show_toast("Arrived at %s!" % MetaManager.get_zone_display_name(next_zone), UITheme.CYAN)
+		)
+	return true
 
 
 func _on_portal_pressed() -> void:
+	if _town_world != null:
+		_town_world.focus_waygate()
+		_refresh_zoom_label()
 	if MetaManager.is_zone_complete():
 		AudioManager.play_level_up()
-		if _town_world != null:
-			_town_world.focus_waygate()
-			_refresh_zoom_label()
-		if MetaManager.active_zone_id == "zone_1" and MetaManager.is_zone_2_unlocked():
-			_show_toast("All 6 T5 Landmarks complete! Switch to Yunshui Cloister.", UITheme.CYAN)
-		else:
-			_show_toast("All 6 T5 Landmarks complete!", UITheme.CYAN)
+		_show_toast("All 6 T5 Landmarks complete! Tap the Waygate on the map to cross.", UITheme.CYAN)
 	else:
 		AudioManager.play_ui_click()
 		var done := MetaManager.get_completed_t5_count()
 		var total := MetaManager.get_valid_building_ids(MetaManager.active_zone_id).size()
-		_show_toast("Upgrade all %d trades to T5 (%d/%d) to open Waygate." % [total, done, total], UITheme.GOLD_BRIGHT)
+		_show_toast("Landmarks %d/%d T5 • Tap the physical Waygate Arch to travel." % [done, total], UITheme.GOLD_BRIGHT)
 	_refresh_pills()
 
 
 func _on_viewport_gui_input(event: InputEvent) -> void:
-	if _town_world == null or _vp_container == null:
+	if _town_world == null or _vp_container == null or _is_traveling:
 		return
 	var vp_size := _vp_container.size
 
+	# 1. Native Trackpad / OS Pinch & Pan Gestures
 	if event is InputEventMagnifyGesture:
 		var mg := event as InputEventMagnifyGesture
 		_town_world.set_zoom_around_point(_town_world.get_zoom_value() * mg.factor, mg.position, vp_size)
 		_refresh_zoom_label()
+		accept_event()
+		return
+
+	if event is InputEventPanGesture:
+		var pg := event as InputEventPanGesture
+		_town_world.pan_by_screen_delta(-pg.delta * 18.0)
+		accept_event()
+		return
+
+	# 2. Mobile / Touchscreen Multi-Touch 2-Finger Pinch-to-Zoom & 2-Finger Pan!
+	if event is InputEventScreenTouch:
+		var te := event as InputEventScreenTouch
+		_touch_suppress_mouse_until_msec = Time.get_ticks_msec() + 350
+		if te.pressed:
+			_active_touches[te.index] = te.position
+			if _active_touches.size() >= 2:
+				# Cancel any 1-finger tap or building drag cleanly when second finger touches down!
+				_left_down = false
+				if _drag_mode == "building":
+					_town_world.set_drag_state(false, Vector2i(-1, -1), Vector2i(-1, -1))
+				_drag_mode = "none"
+				_pinch_active = true
+				var pts := _get_two_touch_points()
+				_pinch_prev_dist = maxf(pts[0].distance_to(pts[1]), 1.0)
+				_pinch_prev_mid = (pts[0] + pts[1]) * 0.5
+				accept_event()
+				return
+			else:
+				_bonuses_popover.visible = false
+				_left_down = true
+				_drag_mode = "none"
+				_press_pos = te.position
+				_last_drag_pos = te.position
+				_press_tile = _town_world.screen_to_tile(te.position, vp_size)
+		else:
+			_active_touches.erase(te.index)
+			if _pinch_active:
+				if _active_touches.size() < 2:
+					_pinch_active = false
+					_left_down = false
+					_drag_mode = "none"
+				else:
+					var pts := _get_two_touch_points()
+					_pinch_prev_dist = maxf(pts[0].distance_to(pts[1]), 1.0)
+					_pinch_prev_mid = (pts[0] + pts[1]) * 0.5
+				accept_event()
+				return
+			elif _left_down:
+				var drop_tile: Vector2i = _town_world.screen_to_tile(te.position, vp_size)
+				if _drag_mode == "building":
+					_town_world.set_drag_state(false, Vector2i(-1, -1), Vector2i(-1, -1))
+					_handle_building_drop(_press_tile, drop_tile)
+				elif _drag_mode == "none":
+					_handle_map_tap(te.position, _press_tile, vp_size)
+				_left_down = false
+				_drag_mode = "none"
+		accept_event()
+		return
+
+	if event is InputEventScreenDrag:
+		var de := event as InputEventScreenDrag
+		_touch_suppress_mouse_until_msec = Time.get_ticks_msec() + 350
+		_active_touches[de.index] = de.position
+		if _active_touches.size() >= 2:
+			var pts := _get_two_touch_points()
+			var cur_dist := maxf(pts[0].distance_to(pts[1]), 1.0)
+			var cur_mid := (pts[0] + pts[1]) * 0.5
+			if not _pinch_active:
+				_pinch_active = true
+				_left_down = false
+				_drag_mode = "none"
+				_pinch_prev_dist = cur_dist
+				_pinch_prev_mid = cur_mid
+			else:
+				var mid_delta := cur_mid - _pinch_prev_mid
+				if mid_delta.length_squared() > 0.01:
+					_town_world.pan_by_screen_delta(mid_delta)
+				if _pinch_prev_dist > 6.0:
+					var ratio := clampf(cur_dist / _pinch_prev_dist, 0.72, 1.38)
+					if absf(ratio - 1.0) > 0.002:
+						_town_world.set_zoom_around_point(_town_world.get_zoom_value() * ratio, cur_mid, vp_size)
+						_refresh_zoom_label()
+				_pinch_prev_dist = cur_dist
+				_pinch_prev_mid = cur_mid
+			accept_event()
+			return
+		elif _left_down and not _pinch_active:
+			_handle_single_pointer_drag(de.position, vp_size)
+		accept_event()
+		return
+
+	# 3. Desktop Mouse Controls (ignore emulated touch-mouse events right after real touch input!)
+	if Time.get_ticks_msec() < _touch_suppress_mouse_until_msec:
 		return
 
 	if event is InputEventMouseButton:
@@ -1166,7 +1334,7 @@ func _on_viewport_gui_input(event: InputEvent) -> void:
 					_town_world.set_drag_state(false, Vector2i(-1, -1), Vector2i(-1, -1))
 					_handle_building_drop(_press_tile, drop_tile)
 				elif _drag_mode == "none" and _left_down:
-					_handle_tile_tap(_press_tile)
+					_handle_map_tap(mb.position, _press_tile, vp_size)
 				_left_down = false
 				_drag_mode = "none"
 	elif event is InputEventMouseMotion:
@@ -1176,19 +1344,37 @@ func _on_viewport_gui_input(event: InputEvent) -> void:
 			_last_drag_pos = mm.position
 			return
 		if _left_down:
-			if _drag_mode == "none" and mm.position.distance_to(_press_pos) > 8.0:
-				if MetaManager.is_valid_tile(_press_tile) and MetaManager.is_tile_unlocked(_press_tile) and not MetaManager.get_tile(_press_tile).is_empty():
-					_drag_mode = "building"
-					_selected_cell = _press_tile
-					_refresh_world()
-				else:
-					_drag_mode = "pan"
-			if _drag_mode == "pan":
-				_town_world.pan_by_screen_delta(mm.position - _last_drag_pos)
-				_last_drag_pos = mm.position
-			elif _drag_mode == "building":
-				var hover: Vector2i = _town_world.screen_to_tile(mm.position, vp_size)
-				_town_world.set_drag_state(true, _press_tile, hover)
+			_handle_single_pointer_drag(mm.position, vp_size)
+
+
+func _get_two_touch_points() -> Array[Vector2]:
+	var keys := _active_touches.keys()
+	keys.sort()
+	return [_active_touches[keys[0]] as Vector2, _active_touches[keys[1]] as Vector2]
+
+
+func _handle_single_pointer_drag(pos: Vector2, vp_size: Vector2) -> void:
+	if _drag_mode == "none" and pos.distance_to(_press_pos) > 8.0:
+		if MetaManager.is_valid_tile(_press_tile) and MetaManager.is_tile_unlocked(_press_tile) and not MetaManager.get_tile(_press_tile).is_empty():
+			_drag_mode = "building"
+			_selected_cell = _press_tile
+			_refresh_world()
+		else:
+			_drag_mode = "pan"
+	if _drag_mode == "pan":
+		_town_world.pan_by_screen_delta(pos - _last_drag_pos)
+		_last_drag_pos = pos
+	elif _drag_mode == "building":
+		var hover: Vector2i = _town_world.screen_to_tile(pos, vp_size)
+		_town_world.set_drag_state(true, _press_tile, hover)
+
+
+func _handle_map_tap(local_pos: Vector2, cell: Vector2i, vp_size: Vector2) -> void:
+	var wpos: Vector2 = _town_world.screen_to_world(local_pos, vp_size)
+	if _town_world.is_world_pos_on_zone_portal(wpos):
+		trigger_zone_portal_travel(false)
+		return
+	_handle_tile_tap(cell)
 
 
 func _handle_building_drop(src: Vector2i, dst: Vector2i) -> void:
@@ -1298,3 +1484,177 @@ func _attempt_merge(cell_a: Vector2i, cell_b: Vector2i) -> void:
 			AudioManager.play_ui_click()
 			open_inspector_drawer(cell_b)
 			refresh_all()
+
+
+# ==============================================================================
+# DEDICATED PHYSICAL ZONE JOURNEY CINEMATIC OVERLAY
+# ==============================================================================
+
+class _ZoneTravelOverlay extends Control:
+	var _active: bool = false
+	var _t: float = 0.0
+	var _total_dur: float = 2.05
+	var _swapped: bool = false
+	var _from_zone: String = "zone_1"
+	var _to_zone: String = "zone_2"
+	var _hero_id: String = "kip"
+	var _hero_tex_frames: Array[Texture2D] = []
+	var _on_mid: Callable = Callable()
+	var _on_done: Callable = Callable()
+
+	func _ready() -> void:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		visible = false
+
+	func start_journey(from_zone: String, to_zone: String, hero_id: String, on_midpoint: Callable, on_done: Callable) -> void:
+		_from_zone = from_zone
+		_to_zone = to_zone
+		_hero_id = hero_id
+		_on_mid = on_midpoint
+		_on_done = on_done
+		_t = 0.0
+		_swapped = false
+		_active = true
+		visible = true
+		_hero_tex_frames.clear()
+		var sf := SpriteLibrary.get_hero_frames(hero_id)
+		if sf != null and sf.has_animation("flight_dash_e"):
+			for i in range(sf.get_frame_count("flight_dash_e")):
+				_hero_tex_frames.append(sf.get_frame_texture("flight_dash_e", i))
+		set_process(true)
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if not _active:
+			return
+		var dt := clampf(delta, 0.0, 0.05)
+		_t += dt
+		if not _swapped and _t >= 0.92:
+			_swapped = true
+			if _on_mid.is_valid():
+				_on_mid.call()
+		if _t >= _total_dur:
+			_active = false
+			visible = false
+			set_process(false)
+			if _on_done.is_valid():
+				_on_done.call()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		if not _active:
+			return
+		var w := size.x if size.x > 10.0 else 360.0
+		var h := size.y if size.y > 10.0 else 550.0
+		var going_z2 := (_to_zone == "zone_2")
+
+		# Smooth mist curtain opacity: clear during portal walk-in (0..0.42), full scenic pass (0.72..1.58), parts (1.58..2.05)
+		var alpha := 0.0
+		if _t < 0.42:
+			alpha = 0.0
+		elif _t < 0.78:
+			alpha = smoothstep(0.42, 0.78, _t)
+		elif _t < 1.58:
+			alpha = 1.0
+		else:
+			alpha = 1.0 - smoothstep(1.58, _total_dur, _t)
+
+		if alpha <= 0.01:
+			return
+
+		# 1. Atmospheric Shanshui / Citadel mountain-pass sky backdrop
+		var bg_top := Color(0.06, 0.14, 0.19, alpha) if going_z2 else Color(0.11, 0.09, 0.15, alpha)
+		var bg_bot := Color(0.14, 0.34, 0.36, alpha) if going_z2 else Color(0.24, 0.18, 0.15, alpha)
+		for band in range(16):
+			var frac := float(band) / 15.0
+			var y0 := h * (float(band) / 16.0)
+			var bh := h / 16.0 + 1.0
+			draw_rect(Rect2(0.0, y0, w, bh), bg_top.lerp(bg_bot, frac))
+
+		# 2. Parallax misty mountain peaks scrolling opposite travel direction!
+		var scroll := (_t - 0.42) * (110.0 if going_z2 else -110.0)
+		var mtn_far := Color(0.10, 0.24, 0.28, alpha * 0.85) if going_z2 else Color(0.16, 0.14, 0.20, alpha * 0.85)
+		var mtn_near := Color(0.07, 0.18, 0.22, alpha * 0.92) if going_z2 else Color(0.12, 0.10, 0.14, alpha * 0.92)
+		for i in range(-1, 5):
+			var px := fposmod(float(i) * 140.0 - scroll * 0.45, w + 180.0) - 90.0
+			var pts := PackedVector2Array([
+				Vector2(px - 80.0, h * 0.68),
+				Vector2(px, h * 0.34 + float((i * 29) % 36)),
+				Vector2(px + 85.0, h * 0.68),
+			])
+			draw_colored_polygon(pts, mtn_far)
+		for i in range(-1, 5):
+			var px2 := fposmod(float(i) * 120.0 - scroll * 0.75, w + 160.0) - 80.0
+			var pts2 := PackedVector2Array([
+				Vector2(px2 - 70.0, h * 0.76),
+				Vector2(px2, h * 0.48 + float((i * 19) % 28)),
+				Vector2(px2 + 75.0, h * 0.76),
+			])
+			draw_colored_polygon(pts2, mtn_near)
+
+		# 3. Drifting luminous mist clouds & wind streaks
+		for c_i in range(6):
+			var cx := fposmod(float(c_i) * 95.0 - scroll * (0.9 + float(c_i % 3) * 0.25), w + 160.0) - 80.0
+			var cy := h * (0.36 + float(c_i) * 0.08)
+			draw_circle(Vector2(cx, cy), 34.0 + float(c_i % 3) * 12.0, Color(0.76, 0.96, 0.94, alpha * 0.11))
+		for s_i in range(8):
+			var sx := fposmod(float(s_i) * 68.0 - scroll * 1.9, w + 80.0) - 40.0
+			var sy := h * (0.28 + float(s_i) * 0.065)
+			draw_line(Vector2(sx, sy), Vector2(sx + 28.0, sy), Color(0.82, 0.98, 1.0, alpha * 0.28), 1.4)
+
+		# 4. Arched Stone Pass Bridge spanning across the valley!
+		var bridge_y := h * 0.62
+		draw_rect(Rect2(0.0, bridge_y, w, 14.0), Color(0.24, 0.24, 0.28, alpha))
+		draw_rect(Rect2(0.0, bridge_y, w, 3.0), Color(0.84, 0.82, 0.74, alpha))
+		for post_i in range(9):
+			var bx := fposmod(float(post_i) * 48.0 - scroll * 1.25, w + 48.0) - 24.0
+			draw_rect(Rect2(bx, bridge_y - 10.0, 5.0, 10.0), Color(0.72, 0.70, 0.64, alpha))
+			if post_i % 2 == 0:
+				draw_circle(Vector2(bx + 2.5, bridge_y - 12.0), 4.5, Color(1.0, 0.72, 0.28, alpha * 0.45))
+				draw_circle(Vector2(bx + 2.5, bridge_y - 12.0), 2.0, Color(1.0, 0.92, 0.56, alpha))
+
+		# 5. Player's Animated Soul Knight Chibi Hero physically running across the bridge!
+		var travel_frac := clampf((_t - 0.52) / 1.10, 0.0, 1.0)
+		var hx := lerpf(36.0, w - 36.0, travel_frac) if going_z2 else lerpf(w - 36.0, 36.0, travel_frac)
+		var hop := absf(sin(_t * 16.0)) * 4.0
+		if not _hero_tex_frames.is_empty():
+			var f_idx := int(floor(_t * 14.0)) % _hero_tex_frames.size()
+			var tex := _hero_tex_frames[f_idx]
+			var sz := 58.0
+			var draw_r := Rect2(hx - sz * 0.5, bridge_y - sz + 6.0 - hop, sz, sz)
+			if not going_z2:
+				draw_set_transform(Vector2(hx, 0.0), 0.0, Vector2(-1.0, 1.0))
+				draw_texture_rect(tex, Rect2(-sz * 0.5, bridge_y - sz + 6.0 - hop, sz, sz), false, Color(1.0, 1.0, 1.0, alpha))
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			else:
+				draw_texture_rect(tex, draw_r, false, Color(1.0, 1.0, 1.0, alpha))
+
+		# 6. Journey Destination Banner & Physical Route Progress Track!
+		var title_font := UITheme.get_display_font()
+		var ui_font := UITheme.get_ui_bold_font()
+		var sub_lbl := "CROSSING THE MISTY PASS" if going_z2 else "RETURNING THROUGH THE GATE"
+		var dest_name := "YUNSHUI CLOISTER" if going_z2 else "IRONHAVEN"
+		var dest_sub := "Zone II  •  Shanshui Canal Sanctuary" if going_z2 else "Zone I  •  Sunlit Citadel Valley"
+		var accent := Color(0.45, 0.96, 0.94, alpha) if going_z2 else Color(1.0, 0.84, 0.40, alpha)
+
+		draw_string(ui_font, Vector2(0.0, h * 0.22), sub_lbl, HORIZONTAL_ALIGNMENT_CENTER, w, 10, Color(0.86, 0.90, 0.94, alpha * 0.88))
+		draw_string(title_font, Vector2(0.0, h * 0.28), dest_name, HORIZONTAL_ALIGNMENT_CENTER, w, 24, accent)
+		draw_string(ui_font, Vector2(0.0, h * 0.32), dest_sub, HORIZONTAL_ALIGNMENT_CENTER, w, 10, Color(0.95, 0.94, 0.90, alpha * 0.90))
+
+		# Route progress bar with origin & destination nodes
+		var bar_y := h * 0.77
+		var bar_x0 := 56.0
+		var bar_x1 := w - 56.0
+		draw_line(Vector2(bar_x0, bar_y), Vector2(bar_x1, bar_y), Color(1.0, 1.0, 1.0, alpha * 0.22), 3.0)
+		var fill_x := lerpf(bar_x0, bar_x1, travel_frac)
+		draw_line(Vector2(bar_x0, bar_y), Vector2(fill_x, bar_y), accent, 3.5)
+		draw_circle(Vector2(bar_x0, bar_y), 5.0, Color(0.92, 0.88, 0.78, alpha))
+		draw_circle(Vector2(bar_x1, bar_y), 5.0, accent)
+		draw_circle(Vector2(fill_x, bar_y), 6.0, Color(1.0, 1.0, 1.0, alpha))
+		var from_short := "IRONHAVEN" if going_z2 else "YUNSHUI"
+		var to_short := "YUNSHUI" if going_z2 else "IRONHAVEN"
+		draw_string(ui_font, Vector2(bar_x0 - 36.0, bar_y + 18.0), from_short, HORIZONTAL_ALIGNMENT_CENTER, 72.0, 9, Color(0.80, 0.80, 0.86, alpha * 0.85))
+		draw_string(ui_font, Vector2(bar_x1 - 36.0, bar_y + 18.0), to_short, HORIZONTAL_ALIGNMENT_CENTER, 72.0, 9, accent)

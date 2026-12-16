@@ -8,7 +8,6 @@ extends Node2D
 
 const UITheme := preload("res://src/ui/dark_fantasy_theme.gd")
 const SANCTUARY_TEX_ROOT := "res://assets/sanctuary/"
-const ENV_TEX_ROOT := "res://assets/sanctuary/env/"
 
 const TILE_SIZE := 64.0
 const SUB_TILE := 32
@@ -81,6 +80,14 @@ var _plaza_lamp_tops: Array[Vector2] = []
 var _ground_tex: ImageTexture = null
 
 var _villagers: Array[_TownVillager] = []
+var _villager_sheet: Texture2D = null
+var _koi_fish: Array[Dictionary] = []
+var _lotus_blooms: Array[Dictionary] = []
+var _portal_spr: Sprite2D = null
+var _portal_world_pos: Vector2 = Vector2(640.0, 384.0)
+var _travel_hero_spr: AnimatedSprite2D = null
+var _portal_ripple_t: float = 0.0
+var _portal_ripple_active: bool = false
 var _smoke_puffs: Array[Dictionary] = []
 var _butterflies: Array[Dictionary] = []
 var _sun_motes: Array[Dictionary] = []
@@ -147,6 +154,7 @@ func _reload_zone_anim_frames() -> void:
 		var ft := load_env_tex(ff_name)
 		if ft != null:
 			_fountain_frames.append(ft)
+	_villager_sheet = load_env_tex("villagers.png")
 
 
 func _init_ambient_life() -> void:
@@ -218,6 +226,11 @@ func _process(delta: float) -> void:
 			_fountain_spr.texture = _fountain_frames[f_idx]
 
 	_step_ambient_particles(delta)
+	if _portal_ripple_active:
+		_portal_ripple_t += delta
+	for kf in _koi_fish:
+		var ang := float(kf["angle"]) + float(kf["speed"]) * delta
+		kf["angle"] = ang
 	queue_redraw()
 	if _overlay_layer != null:
 		_overlay_layer.queue_redraw()
@@ -288,10 +301,114 @@ func reset_camera() -> void:
 	camera.zoom = Vector2(DEFAULT_ZOOM, DEFAULT_ZOOM)
 
 
+func get_zone_portal_world_pos() -> Vector2:
+	if MetaManager != null and MetaManager.active_zone_id == "zone_2":
+		# Southern Gatehouse returning South to Ironhaven (visible at bottom of default view)
+		return Vector2(10.0 * TILE_SIZE, 14.35 * TILE_SIZE)
+	# Northern Shanshui Waygate Bridge leading North to Yunshui Cloister (fully visible inside default frame!)
+	return Vector2(10.0 * TILE_SIZE, 6.75 * TILE_SIZE)
+
+
+func get_zone_portal_hit_rect() -> Rect2:
+	var p := get_zone_portal_world_pos()
+	return Rect2(p.x - 66.0, p.y - 122.0, 132.0, 136.0)
+
+
+func is_world_pos_on_zone_portal(wpos: Vector2) -> bool:
+	return get_zone_portal_hit_rect().has_point(wpos)
+
+
+func is_zone_portal_open() -> bool:
+	if MetaManager == null:
+		return false
+	if MetaManager.active_zone_id == "zone_2":
+		return true
+	return MetaManager.is_zone_2_unlocked()
+
+
 func focus_waygate() -> void:
-	camera.position = Vector2(10.0 * TILE_SIZE, 1.5 * TILE_SIZE)
-	_target_zoom = clampf(maxf(_target_zoom, 0.85), MIN_ZOOM, MAX_ZOOM)
+	var p := get_zone_portal_world_pos()
+	camera.position = p + Vector2(0.0, -40.0)
+	_target_zoom = clampf(maxf(_target_zoom, 0.95), MIN_ZOOM, MAX_ZOOM)
 	_clamp_camera()
+
+
+func animate_camera_to(target_pos: Vector2, target_zoom: float, duration: float) -> Tween:
+	_target_zoom = clampf(target_zoom, MIN_ZOOM, MAX_ZOOM)
+	var tw := create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.set_parallel(true)
+	tw.tween_property(camera, "position", target_pos, duration).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(camera, "zoom", Vector2(_target_zoom, _target_zoom), duration).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	return tw
+
+
+func play_travel_hero_enter(hero_id: String, duration: float = 0.55) -> void:
+	clear_travel_hero()
+	var p := get_zone_portal_world_pos()
+	var going_north := (MetaManager == null or MetaManager.active_zone_id == "zone_1")
+	var start_pos := p + Vector2(0.0, 62.0 if going_north else -76.0)
+	var end_pos := p + Vector2(0.0, -34.0)
+
+	_travel_hero_spr = AnimatedSprite2D.new()
+	_travel_hero_spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_travel_hero_spr.sprite_frames = SpriteLibrary.get_hero_frames(hero_id)
+	_travel_hero_spr.scale = Vector2(0.72, 0.72)
+	_travel_hero_spr.position = start_pos
+	_travel_hero_spr.z_index = 18
+	var anim_name := "flight_dash_n" if going_north else "flight_dash_s"
+	if _travel_hero_spr.sprite_frames != null and _travel_hero_spr.sprite_frames.has_animation(anim_name):
+		_travel_hero_spr.play(anim_name)
+	_y_sort_root.add_child(_travel_hero_spr)
+
+	_portal_ripple_active = true
+	_portal_ripple_t = 0.0
+
+	var tw := create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.set_parallel(true)
+	tw.tween_property(_travel_hero_spr, "position", end_pos, duration * 0.85).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.tween_property(_travel_hero_spr, "scale", Vector2(0.18, 0.18), duration * 0.45).set_delay(duration * 0.48).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	tw.tween_property(_travel_hero_spr, "modulate:a", 0.0, duration * 0.35).set_delay(duration * 0.55)
+
+
+func play_travel_hero_exit(hero_id: String, duration: float = 0.60) -> void:
+	clear_travel_hero()
+	var p := get_zone_portal_world_pos()
+	var arriving_in_z2 := (MetaManager != null and MetaManager.active_zone_id == "zone_2")
+	var start_pos := p + Vector2(0.0, -34.0)
+	var end_pos := p + Vector2(0.0, -90.0 if arriving_in_z2 else 68.0)
+
+	_travel_hero_spr = AnimatedSprite2D.new()
+	_travel_hero_spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_travel_hero_spr.sprite_frames = SpriteLibrary.get_hero_frames(hero_id)
+	_travel_hero_spr.scale = Vector2(0.22, 0.22)
+	_travel_hero_spr.modulate = Color(0.85, 1.0, 1.0, 0.0)
+	_travel_hero_spr.position = start_pos
+	_travel_hero_spr.z_index = 18
+	var anim_name := "flight_dash_n" if arriving_in_z2 else "flight_dash_s"
+	if _travel_hero_spr.sprite_frames != null and _travel_hero_spr.sprite_frames.has_animation(anim_name):
+		_travel_hero_spr.play(anim_name)
+	_y_sort_root.add_child(_travel_hero_spr)
+
+	_portal_ripple_active = true
+	_portal_ripple_t = 0.0
+
+	var tw := create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.set_parallel(true)
+	tw.tween_property(_travel_hero_spr, "modulate", Color.WHITE, duration * 0.30)
+	tw.tween_property(_travel_hero_spr, "scale", Vector2(0.72, 0.72), duration * 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_travel_hero_spr, "position", end_pos, duration * 0.85).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.chain().tween_property(_travel_hero_spr, "modulate:a", 0.0, 0.28)
+	tw.chain().tween_callback(clear_travel_hero)
+
+
+func clear_travel_hero() -> void:
+	_portal_ripple_active = false
+	if is_instance_valid(_travel_hero_spr):
+		_travel_hero_spr.queue_free()
+	_travel_hero_spr = null
 
 
 func get_zoom_value() -> float:
@@ -396,13 +513,13 @@ func rebuild_town() -> void:
 			var spr := Sprite2D.new()
 			spr.texture = tex
 			spr.centered = false
-			spr.offset = Vector2(-32.0, -64.0)
+			spr.offset = Vector2(-float(tex.get_width()) * 0.5, -float(tex.get_height()) + 6.0)
 			spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 			holder.add_child(spr)
 
 		var badge := Label.new()
 		badge.text = "T%d" % tier
-		badge.position = Vector2(11.0, -16.0)
+		badge.position = Vector2(14.0, -14.0)
 		badge.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		badge.add_theme_font_override("font", UITheme.get_pixel_bold_font())
 		badge.add_theme_font_size_override("font_size", 8)
@@ -435,7 +552,12 @@ func _is_brook_subtile(sx: int, sy: int) -> bool:
 		var t_cell := Vector2i(floori(float(sx) / 2.0), floori(float(sy) / 2.0))
 		if MetaManager.is_valid_tile(t_cell) and not MetaManager.get_tile(t_cell).is_empty():
 			return false
-		# Serene Chinese Shan-Shui jade canals & lotus ponds around the cloister garden
+		# Lush Shanshui Jiangnan Lotus Canals framing the visible courtyard (like z2_town_shanshui_raw.jpg!)
+		if sx >= 8 and sx <= 31 and (sy == 12 or sy == 13 or sy == 26 or sy == 27):
+			return true
+		if sy >= 12 and sy <= 27 and (sx == 8 or sx == 9 or sx == 30 or sx == 31):
+			return true
+		# Outer cloister garden canal ring
 		var wob_n := 0 if (sx >= 17 and sx <= 22) else int(round(sin(float(sx) * 0.28) * 0.7))
 		if sx >= 4 and sx <= 36 and (sy == 4 + wob_n or sy == 5 + wob_n):
 			return true
@@ -609,23 +731,37 @@ func _bake_ground_texture() -> void:
 		var plaza_dst := plaza_world + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
 		ground_img.blend_rect(plaza_img, Rect2i(0, 0, plaza_img.get_width(), plaza_img.get_height()), plaza_dst)
 
-	# 4. Bridges spanning Southern & Eastern Brook (+ Yunshui Cloister Shan-Shui Canal Bridges!)
+	# 4. Bridges spanning Southern & Eastern Brook (+ Yunshui Cloister Shan-Shui Arched Moon Bridges!)
+	# Exclude bridge subtiles from animated water redraw so bridges span cleanly OVER the water!
+	var bridge_subtiles: Dictionary = {}
 	var b_ns := _load_env_img("bridge_ns.png")
 	if b_ns != null:
-		var b_dst := Vector2i(19 * SUB_TILE, 41 * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
-		ground_img.blend_rect(b_ns, Rect2i(0, 0, 64, 64), b_dst)
+		var ns_ys: Array[int] = [41]
 		if MetaManager != null and MetaManager.active_zone_id == "zone_2":
-			for bridge_sy in [4, 34]:
-				var zdst := Vector2i(19 * SUB_TILE, bridge_sy * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
-				ground_img.blend_rect(b_ns, Rect2i(0, 0, 64, 64), zdst)
+			ns_ys.append_array([4, 12, 26, 34])
+		for bridge_sy in ns_ys:
+			var zdst := Vector2i(19 * SUB_TILE, bridge_sy * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
+			ground_img.blend_rect(b_ns, Rect2i(0, 0, 64, 64), zdst)
+			for dy in range(2):
+				for dx in range(2):
+					bridge_subtiles[Vector2i(19 + dx, bridge_sy + dy)] = true
 	var b_ew := _load_env_img("bridge_ew.png")
 	if b_ew != null:
-		var b_dst2 := Vector2i(41 * SUB_TILE, 19 * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
-		ground_img.blend_rect(b_ew, Rect2i(0, 0, 64, 64), b_dst2)
+		var ew_xs: Array[int] = [41]
 		if MetaManager != null and MetaManager.active_zone_id == "zone_2":
-			for bridge_sx in [4, 34]:
-				var zdst2 := Vector2i(bridge_sx * SUB_TILE, 19 * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
-				ground_img.blend_rect(b_ew, Rect2i(0, 0, 64, 64), zdst2)
+			ew_xs.append_array([4, 8, 30, 34])
+		for bridge_sx in ew_xs:
+			var zdst2 := Vector2i(bridge_sx * SUB_TILE, 19 * SUB_TILE) + Vector2i(MARGIN_SUBTILES * SUB_TILE, MARGIN_SUBTILES * SUB_TILE)
+			ground_img.blend_rect(b_ew, Rect2i(0, 0, 64, 64), zdst2)
+			for dy in range(2):
+				for dx in range(2):
+					bridge_subtiles[Vector2i(bridge_sx + dx, 19 + dy)] = true
+	if not bridge_subtiles.is_empty():
+		var filtered_water: Array[Vector2i] = []
+		for ws in _water_subtiles:
+			if not bridge_subtiles.has(ws):
+				filtered_water.append(ws)
+		_water_subtiles = filtered_water
 
 	# 5. Cobblestone yard pads beneath placed buildings
 	var yard_img := _load_env_img("yard_pad.png")
@@ -814,9 +950,46 @@ func _rebuild_scenery() -> void:
 			else:
 				_spawn_prop("rock_moss.png", pos, false, false)
 
-	# 7. Grand Northern Waygate Archway at top of King's Road
-	var wg_name := "waygate_active.png" if MetaManager.is_zone_complete() else "waygate_dormant.png"
-	_spawn_prop(wg_name, Vector2(10.0 * TILE_SIZE, -0.35 * TILE_SIZE), false, false)
+	# 7. Grand Interactive Physical Zone Crossing Waygate Archway (immediately visible on avenue!)
+	_portal_world_pos = get_zone_portal_world_pos()
+	var wg_name := "waygate_active.png" if is_zone_portal_open() else "waygate_dormant.png"
+	_portal_spr = _spawn_prop(wg_name, _portal_world_pos, false, false)
+	# Frame the physical crossing archway with twin lanterns & blossoming trees
+	_spawn_prop("lamp_post.png", _portal_world_pos + Vector2(-72.0, -4.0), false, true)
+	_spawn_prop("lamp_post.png", _portal_world_pos + Vector2(72.0, -4.0), false, true)
+	_spawn_prop("tree_blossom.png", _portal_world_pos + Vector2(-98.0, -14.0), true, true)
+	_spawn_prop("tree_pine.png", _portal_world_pos + Vector2(98.0, -14.0), true, true)
+	_lamp_positions.append(_portal_world_pos + Vector2(-70.0, -34.0))
+	_lamp_positions.append(_portal_world_pos + Vector2(70.0, -34.0))
+
+	# 8. Shanshui Lotus Blossoms & Swimming Koi Fish in Zone 2 lotus canals!
+	_koi_fish.clear()
+	_lotus_blooms.clear()
+	if MetaManager != null and MetaManager.active_zone_id == "zone_2":
+		var canal_anchors: Array[Vector2] = [
+			Vector2(470.0, 416.0),
+			Vector2(810.0, 416.0),
+			Vector2(470.0, 864.0),
+			Vector2(810.0, 864.0),
+			Vector2(288.0, 520.0),
+			Vector2(992.0, 520.0),
+			Vector2(288.0, 760.0),
+			Vector2(992.0, 760.0),
+		]
+		for i in range(canal_anchors.size()):
+			var ca := canal_anchors[i]
+			_koi_fish.append({
+				"center": ca,
+				"rx": 24.0 if i < 4 else 14.0,
+				"ry": 12.0 if i < 4 else 22.0,
+				"angle": float(i) * 1.1,
+				"speed": 0.65 + float(i % 3) * 0.22,
+				"col": Color(0.96, 0.34, 0.24) if i % 2 == 0 else Color(1.0, 0.80, 0.28),
+			})
+			_lotus_blooms.append({
+				"pos": ca + Vector2(18.0 if i % 2 == 0 else -18.0, -6.0),
+				"phase": float(i) * 0.9,
+			})
 
 
 func play_bounce(cell: Vector2i, peak_scale: float = 1.20) -> void:
@@ -848,6 +1021,8 @@ func _sync_villagers() -> void:
 		var v := _TownVillager.new()
 		v.btype = str(pick["type"])
 		v.cloak_color = VILLAGER_COLORS.get(v.btype, Color(0.85, 0.65, 0.38))
+		v.sprite_sheet = _villager_sheet
+		v.role_row = _trade_row_for_villager(v.btype)
 		v.position = (pick["pos"] as Vector2) + Vector2(_rng.randf_range(-16.0, 16.0), _rng.randf_range(-8.0, 8.0))
 		v.anchors_ref = anchors
 		v.pick_next_target(_rng)
@@ -856,6 +1031,25 @@ func _sync_villagers() -> void:
 
 	for v in _villagers:
 		v.anchors_ref = anchors
+		v.sprite_sheet = _villager_sheet
+		v.role_row = _trade_row_for_villager(v.btype)
+
+
+func _trade_row_for_villager(btype: String) -> int:
+	match btype:
+		"forge", "reef_mason":
+			return 0
+		"bakery", "kelp_bakery":
+			return 1
+		"church", "tide_shrine":
+			return 2
+		"tavern", "diver_tavern":
+			return 3
+		"apothecary", "pearl_alchemist":
+			return 4
+		"market", "dredger_market":
+			return 5
+	return 0
 
 
 func _get_villager_waypoints() -> Array[Dictionary]:
@@ -900,12 +1094,29 @@ func _draw() -> void:
 	else:
 		draw_rect(Rect2(-320.0, -320.0, 1920.0, 1920.0), Color(0.34, 0.57, 0.28))
 
-	# 2. Animated water shimmer frames on brook subtiles
+	# 2. Animated water shimmer frames on brook subtiles + Zone 2 swimming Koi & Pink Lotuses!
 	if _water_frames.size() >= 3 and not _water_subtiles.is_empty():
 		var wf_idx := int(floor(_anim_time * 3.0)) % _water_frames.size()
 		var wf_tex: Texture2D = _water_frames[wf_idx]
 		for sc in _water_subtiles:
 			draw_texture(wf_tex, Vector2(float(sc.x) * SUB_TILE, float(sc.y) * SUB_TILE))
+
+	# Swimming Koi Fish & floating pink lotus blossoms in Zone 2 canals
+	for kf in _koi_fish:
+		var kc := kf["center"] as Vector2
+		var ang := float(kf["angle"])
+		var kp := kc + Vector2(cos(ang) * float(kf["rx"]), sin(ang) * float(kf["ry"]))
+		var dir := Vector2(-sin(ang) * float(kf["rx"]), cos(ang) * float(kf["ry"])).normalized()
+		var kcol: Color = kf["col"]
+		draw_circle(kp, 3.2, kcol)
+		draw_circle(kp - dir * 3.5, 2.2, Color.WHITE)
+		draw_circle(kp - dir * 6.0, 1.8, kcol)
+	for lb in _lotus_blooms:
+		var lp := lb["pos"] as Vector2
+		var bob := sin(_anim_time * 2.2 + float(lb["phase"])) * 1.0
+		draw_circle(lp + Vector2(0.0, bob), 6.5, Color(0.28, 0.62, 0.34, 0.92))
+		draw_circle(lp + Vector2(0.0, bob - 1.0), 3.4, Color(1.0, 0.64, 0.78, 0.95))
+		draw_circle(lp + Vector2(0.0, bob - 1.0), 1.4, Color(1.0, 0.92, 0.56, 0.98))
 
 	# 3. Drifting translucent cloud shadows across valley
 	for cs in _cloud_shadows:
@@ -936,24 +1147,31 @@ func _draw() -> void:
 		draw_circle(center, rad, Color(glow_col.r, glow_col.g, glow_col.b, 0.055))
 		draw_circle(center, rad * 0.58, Color(1.0, 0.82, 0.42, 0.06))
 
-	# 5. Waygate portal aura when all 6 trades reach T5
-	if MetaManager.is_zone_complete():
-		var wg_center := Vector2(10.0 * TILE_SIZE, -0.35 * TILE_SIZE - 42.0)
-		var wp := 0.80 + 0.20 * sin(_anim_time * 3.8)
-		draw_circle(wg_center, 46.0 * wp, Color(0.28, 0.88, 1.0, 0.14))
-		draw_arc(wg_center, 34.0, _anim_time * 1.6, _anim_time * 1.6 + PI * 1.3, 20, Color(1.0, 0.88, 0.36, 0.75), 2.0)
+	# 5. Physical Zone Crossing Waygate Portal Aura & Expanding Travel Ripples
+	var wg_center := _portal_world_pos + Vector2(0.0, -46.0)
+	if is_zone_portal_open():
+		var wp := 0.85 + 0.15 * sin(_anim_time * 3.8)
+		draw_circle(wg_center, 52.0 * wp, Color(0.26, 0.90, 1.0, 0.14))
+		draw_arc(wg_center, 38.0, _anim_time * 1.5, _anim_time * 1.5 + PI * 1.35, 24, Color(0.45, 0.96, 1.0, 0.78), 2.4)
+		draw_arc(wg_center, 31.0, -_anim_time * 1.9, -_anim_time * 1.9 + PI * 1.15, 20, Color(1.0, 0.88, 0.42, 0.72), 1.8)
+	if _portal_ripple_active:
+		var r1 := fmod(_portal_ripple_t * 140.0, 96.0)
+		var a1 := clampf(1.0 - r1 / 96.0, 0.0, 1.0)
+		draw_arc(wg_center, 18.0 + r1, 0.0, TAU, 32, Color(0.55, 0.98, 1.0, a1 * 0.85), 3.0)
+		draw_arc(wg_center, 10.0 + r1 * 0.65, 0.0, TAU, 24, Color(1.0, 0.90, 0.45, a1 * 0.75), 2.0)
+
+
+static func _active_zone_root() -> String:
+	var zone_id := MetaManager.active_zone_id if (MetaManager != null and MetaManager.active_zone_id != "") else "zone_1"
+	return SANCTUARY_TEX_ROOT + zone_id + "/"
 
 
 static func _zone_building_root() -> String:
-	if MetaManager != null and MetaManager.active_zone_id == "zone_2":
-		return SANCTUARY_TEX_ROOT + "zone_2/"
-	return SANCTUARY_TEX_ROOT
+	return _active_zone_root() + "buildings/"
 
 
 static func _zone_env_root() -> String:
-	if MetaManager != null and MetaManager.active_zone_id == "zone_2":
-		return SANCTUARY_TEX_ROOT + "zone_2/env/"
-	return ENV_TEX_ROOT
+	return _active_zone_root() + "env/"
 
 
 static func load_building_tex(filename: String) -> Texture2D:
@@ -1068,7 +1286,23 @@ class _TownOverlayDrawer extends Node2D:
 			draw_line(bp + Vector2(-5.0, -wing), bp, Color(0.95, 0.94, 0.90, 0.85), 1.5)
 			draw_line(bp, bp + Vector2(5.0, -wing), Color(0.95, 0.94, 0.90, 0.85), 1.5)
 
-		# 5. Selected tile clean golden corner brackets (no full-map wireframe clutter)
+		# 5. Physical Zone Portal In-World Floating Signpost Plaque (always readable on the map!)
+		var wg_pos: Vector2 = world.call("get_zone_portal_world_pos")
+		var wg_open: bool = bool(world.call("is_zone_portal_open"))
+		var is_z2 := (MetaManager != null and MetaManager.active_zone_id == "zone_2")
+		var plaque_txt := "TO IRONHAVEN" if is_z2 else ("TO YUNSHUI CLOISTER" if wg_open else "SEALED GATE • F10 + 3xT3")
+		var plaque_sub := "TAP ARCH TO TRAVEL" if wg_open else "TAP GATE FOR STATUS"
+		var bob_p := sin(anim_t * 2.8) * 2.5
+		var py := (wg_pos.y - 138.0 if is_z2 else wg_pos.y + 18.0) + bob_p
+		var pw := 168.0 if wg_open else 188.0
+		var pr := Rect2(wg_pos.x - pw * 0.5, py - 17.0, pw, 34.0)
+		draw_rect(pr, Color(0.08, 0.07, 0.11, 0.94))
+		draw_rect(pr, Color(0.36, 0.92, 0.96, 0.94) if wg_open else Color(0.86, 0.68, 0.28, 0.85), false, 2.0)
+		var pfont := UITheme.get_ui_bold_font()
+		draw_string(pfont, Vector2(pr.position.x, py - 2.0), plaque_txt, HORIZONTAL_ALIGNMENT_CENTER, pw, 12, Color(0.68, 0.98, 1.0) if wg_open else Color(1.0, 0.86, 0.44))
+		draw_string(pfont, Vector2(pr.position.x, py + 12.0), plaque_sub, HORIZONTAL_ALIGNMENT_CENTER, pw, 10, Color(0.90, 0.88, 0.94, 0.92))
+
+		# 5b. Selected tile clean golden corner brackets (no full-map wireframe clutter)
 		var sel_c: Vector2i = world.get("selected_cell")
 		if MetaManager.is_valid_tile(sel_c):
 			var sr := Rect2(sel_c.x * TILE_SIZE, sel_c.y * TILE_SIZE, TILE_SIZE, TILE_SIZE).grow(-1.0)
@@ -1151,6 +1385,8 @@ class _TownOverlayDrawer extends Node2D:
 class _TownVillager extends Node2D:
 	var btype: String = "bakery"
 	var cloak_color: Color = Color(0.85, 0.75, 0.55)
+	var sprite_sheet: Texture2D = null
+	var role_row: int = 0
 	var target_pos: Vector2 = Vector2.ZERO
 	var wait_timer: float = 0.0
 	var walk_speed: float = 26.0
@@ -1185,64 +1421,40 @@ class _TownVillager extends Node2D:
 			queue_redraw()
 			return
 		position += to_target.normalized() * minf(dist, walk_speed * delta)
-		bob_phase += delta * 12.0
+		bob_phase += delta * 9.5
 		queue_redraw()
 
 	func _draw() -> void:
-		var hop := absf(sin(bob_phase)) * 1.5
-		var leg_swing := sin(bob_phase) * 1.5 if wait_timer <= 0.0 else 0.0
-		# Soft ground shadow
-		draw_rect(Rect2(-4.0, -1.0, 8.0, 2.0), Color(0.05, 0.06, 0.04, 0.48))
-		# Dark outline silhouette
-		draw_rect(Rect2(-4.0, -11.0 - hop, 8.0, 11.0), Color("#1D1820"))
-		# Alternating stepping boots
-		draw_rect(Rect2(-3.0, -2.0 + clampf(leg_swing, -1.0, 1.0) * 0.6, 2.0, 2.0), Color("#4A2B18"))
-		draw_rect(Rect2(1.0, -2.0 - clampf(leg_swing, -1.0, 1.0) * 0.6, 2.0, 2.0), Color("#4A2B18"))
-		# Trade tunic & warm apron/sash
-		draw_rect(Rect2(-3.0, -7.0 - hop, 6.0, 5.0), cloak_color)
-		draw_rect(Rect2(-1.0 if facing_right else -2.0, -6.0 - hop, 3.0, 3.0), cloak_color.lightened(0.28))
-		# Head
-		draw_rect(Rect2(-3.0, -10.0 - hop, 6.0, 3.0), Color("#F0C8A0"))
-		# Distinct trade headwear
-		if btype == "bakery":
-			# Fluffy white chef toque
-			draw_rect(Rect2(-3.0, -13.0 - hop, 6.0, 3.0), Color("#FFFDF4"))
-			draw_rect(Rect2(-2.0, -14.0 - hop, 4.0, 1.0), Color("#E6DEC8"))
-		elif btype == "apothecary":
-			# Pointy violet hat
-			draw_rect(Rect2(-4.0, -11.0 - hop, 8.0, 1.0), Color("#7D44B8"))
-			draw_rect(Rect2(-2.0, -14.0 - hop, 4.0, 3.0), Color("#985CE0"))
-		elif btype == "market":
-			# Sunny straw merchant hat
-			draw_rect(Rect2(-4.0, -11.0 - hop, 8.0, 1.0), Color("#E6C054"))
-			draw_rect(Rect2(-2.0, -13.0 - hop, 4.0, 2.0), Color("#F7DA78"))
-		elif btype == "church":
-			# Blue-gold hood
-			draw_rect(Rect2(-3.0, -12.0 - hop, 6.0, 2.0), Color("#3878E0"))
-			draw_rect(Rect2(-1.0, -12.0 - hop, 2.0, 1.0), Color("#FFE066"))
-		elif btype == "tavern":
-			# Forester cap with warm plume
-			draw_rect(Rect2(-3.0, -12.0 - hop, 6.0, 2.0), Color("#2E7D46"))
-			draw_rect(Rect2(2.0, -13.0 - hop, 2.0, 2.0), Color("#FFCB47"))
+		if sprite_sheet != null and sprite_sheet.get_width() >= 128 and sprite_sheet.get_height() >= 192:
+			var frame_col := 0 if wait_timer > 0.0 else (int(floor(bob_phase)) % 4)
+			var row_idx := clampi(role_row, 0, 5)
+			var src := Rect2(float(frame_col * 32), float(row_idx * 32), 32.0, 32.0)
+			var dst_w := 24.0
+			var dst_h := 24.0
+			if not facing_right:
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+			draw_texture_rect_region(sprite_sheet, Rect2(-dst_w * 0.5, -dst_h + 2.0, dst_w, dst_h), src)
+			if not facing_right:
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		else:
-			# Blacksmith bandanna
-			draw_rect(Rect2(-3.0, -12.0 - hop, 6.0, 2.0), Color("#9E3024"))
+			var hop := absf(sin(bob_phase)) * 1.5
+			draw_rect(Rect2(-4.0, -1.0, 8.0, 2.0), Color(0.05, 0.06, 0.04, 0.48))
+			draw_rect(Rect2(-4.0, -11.0 - hop, 8.0, 11.0), Color("#1D1820"))
+			draw_rect(Rect2(-3.0, -7.0 - hop, 6.0, 5.0), cloak_color)
+			draw_rect(Rect2(-3.0, -10.0 - hop, 6.0, 3.0), Color("#F0C8A0"))
 
 		# Occasional cozy pixel emote above head while resting
 		if wait_timer > 0.25 and emote_kind >= 0:
-			var ey := -19.0 - sin(wait_timer * 4.0) * 1.5
+			var ey := -27.0 - sin(wait_timer * 4.0) * 1.5
 			if emote_kind == 0:
-				# Gold coin sparkle
 				draw_rect(Rect2(-2.0, ey, 4.0, 4.0), Color("#FFD84D"))
 				draw_rect(Rect2(-1.0, ey + 1.0, 2.0, 2.0), Color("#FFF8C4"))
 			elif emote_kind == 1:
-				# Pixel heart
 				draw_rect(Rect2(-2.0, ey, 2.0, 2.0), Color("#FF5E84"))
 				draw_rect(Rect2(1.0, ey, 2.0, 2.0), Color("#FF5E84"))
 				draw_rect(Rect2(-1.0, ey + 1.0, 3.0, 2.0), Color("#FF5E84"))
 				draw_rect(Rect2(0.0, ey + 3.0, 1.0, 1.0), Color("#FF5E84"))
 			else:
-				# Music note
 				draw_rect(Rect2(-1.0, ey + 2.0, 2.0, 2.0), Color("#6CE4FF"))
 				draw_rect(Rect2(1.0, ey - 1.0, 1.0, 4.0), Color("#6CE4FF"))
 				draw_rect(Rect2(1.0, ey - 1.0, 3.0, 1.0), Color("#6CE4FF"))

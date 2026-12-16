@@ -5,34 +5,41 @@ extends RefCounted
 ## resources with safe dual-path loading (imported ResourceLoader + raw Image fallback)
 ## and crisp procedural fallback textures so callers never receive null.
 
-const SPRITE_ROOT := "res://assets/sprites/"
-const PORTRAIT_ROOT := "res://assets/sprites/portraits/"
-const ICON_ROOT := "res://assets/sprites/icons/"
+const HERO_SHEET_ROOT := "res://assets/heroes/sheets/"
+const HERO_PORTRAIT_ROOT := "res://assets/heroes/portraits/"
+const ENEMY_S1_ROOT := "res://assets/enemies/sector_1/"
+const ENEMY_S2_ROOT := "res://assets/enemies/sector_2/"
+const PICKUP_ROOT := "res://assets/combat/pickups/"
+const PROJECTILE_ROOT := "res://assets/combat/projectiles/"
+const TILE_S1_ROOT := "res://assets/combat/tiles/sector_1/"
+const TILE_S2_ROOT := "res://assets/combat/tiles/sector_2/"
+const BACKDROP_ROOT := "res://assets/backgrounds/"
+const ICON_ROOT := "res://assets/icons/traits/"
 
 const HERO_PORTRAIT_SPECS: Dictionary = {
 	"kip": {
-		"path": PORTRAIT_ROOT + "kip_portrait.png",
+		"path": HERO_PORTRAIT_ROOT + "kip_portrait.png",
 		"size": Vector2i(80, 80),
 		"ui_scale": 2.0,
 		"color": Color("#22DBFF"),
 		"accent": Color("#FFCB3B"),
 	},
 	"bramble": {
-		"path": PORTRAIT_ROOT + "bramble_portrait.png",
+		"path": HERO_PORTRAIT_ROOT + "bramble_portrait.png",
 		"size": Vector2i(80, 80),
 		"ui_scale": 2.0,
 		"color": Color("#DE2F3E"),
 		"accent": Color("#E6A93C"),
 	},
 	"vesper": {
-		"path": PORTRAIT_ROOT + "vesper_portrait.png",
+		"path": HERO_PORTRAIT_ROOT + "vesper_portrait.png",
 		"size": Vector2i(80, 80),
 		"ui_scale": 2.0,
 		"color": Color("#934FFF"),
 		"accent": Color("#F2E8FF"),
 	},
 	"volt": {
-		"path": PORTRAIT_ROOT + "volt_portrait.png",
+		"path": HERO_PORTRAIT_ROOT + "volt_portrait.png",
 		"size": Vector2i(80, 80),
 		"ui_scale": 2.0,
 		"color": Color("#F5A623"),
@@ -42,30 +49,30 @@ const HERO_PORTRAIT_SPECS: Dictionary = {
 
 const HERO_SPECS: Dictionary = {
 	"kip": {
-		"path": SPRITE_ROOT + "kip_sheet.png",
+		"path": HERO_SHEET_ROOT + "kip_sheet.png",
 		"size": Vector2i(64, 64),
-		"base_scale": 0.5,
+		"base_scale": 0.62,
 		"color": Color("#22DBFF"),
 		"accent": Color("#FFCB3B"),
 	},
 	"bramble": {
-		"path": SPRITE_ROOT + "bramble_sheet.png",
+		"path": HERO_SHEET_ROOT + "bramble_sheet.png",
 		"size": Vector2i(64, 64),
-		"base_scale": 0.5,
+		"base_scale": 0.62,
 		"color": Color("#DE2F3E"),
 		"accent": Color("#E6A93C"),
 	},
 	"vesper": {
-		"path": SPRITE_ROOT + "vesper_sheet.png",
+		"path": HERO_SHEET_ROOT + "vesper_sheet.png",
 		"size": Vector2i(64, 64),
-		"base_scale": 0.5,
+		"base_scale": 0.62,
 		"color": Color("#934FFF"),
 		"accent": Color("#F2E8FF"),
 	},
 	"volt": {
-		"path": SPRITE_ROOT + "volt_sheet.png",
+		"path": HERO_SHEET_ROOT + "volt_sheet.png",
 		"size": Vector2i(64, 64),
-		"base_scale": 0.5,
+		"base_scale": 0.62,
 		"color": Color("#F5A623"),
 		"accent": Color("#1CE8D0"),
 	},
@@ -73,49 +80,49 @@ const HERO_SPECS: Dictionary = {
 
 const ENEMY_SPECS: Dictionary = {
 	"shadow_bat": {
-		"path": SPRITE_ROOT + "shadow_bat.png",
+		"path": ENEMY_S1_ROOT + "shadow_bat.png",
 		"size": Vector2i(48, 48),
 		"base_scale": 0.5,
 		"color": Color("#7B3BC4"),
 		"accent": Color("#FF2E7E"),
 	},
 	"shield_slime": {
-		"path": SPRITE_ROOT + "shield_slime.png",
+		"path": ENEMY_S1_ROOT + "shield_slime.png",
 		"size": Vector2i(64, 64),
 		"base_scale": 0.5,
 		"color": Color("#36B8A6"),
 		"accent": Color("#22DBFF"),
 	},
 	"rune_totem": {
-		"path": SPRITE_ROOT + "rune_totem.png",
+		"path": ENEMY_S1_ROOT + "rune_totem.png",
 		"size": Vector2i(56, 56),
 		"base_scale": 0.5,
 		"color": Color("#5F6B85"),
 		"accent": Color("#22DBFF"),
 	},
 	"lantern_eye": {
-		"path": SPRITE_ROOT + "lantern_eye.png",
+		"path": ENEMY_S1_ROOT + "lantern_eye.png",
 		"size": Vector2i(48, 48),
 		"base_scale": 0.5,
 		"color": Color("#E6A93C"),
 		"accent": Color("#FF2E7E"),
 	},
 	"puffer_shroom": {
-		"path": SPRITE_ROOT + "puffer_shroom.png",
+		"path": ENEMY_S1_ROOT + "puffer_shroom.png",
 		"size": Vector2i(48, 48),
 		"base_scale": 0.5,
 		"color": Color("#D9233E"),
 		"accent": Color("#FFFFFF"),
 	},
 	"royal_slime": {
-		"path": SPRITE_ROOT + "royal_slime.png",
+		"path": ENEMY_S1_ROOT + "royal_slime.png",
 		"size": Vector2i(128, 128),
 		"base_scale": 0.515,
 		"color": Color("#635EE8"),
 		"accent": Color("#FFCB3B"),
 	},
 	"crystal_warden": {
-		"path": SPRITE_ROOT + "crystal_warden.png",
+		"path": ENEMY_S1_ROOT + "crystal_warden.png",
 		"size": Vector2i(192, 192),
 		"base_scale": 0.5,
 		"color": Color("#546282"),
@@ -123,49 +130,49 @@ const ENEMY_SPECS: Dictionary = {
 	},
 	# Zone 2 Sunken Temple Mythic Units
 	"jade_crane": {
-		"path": SPRITE_ROOT + "jade_crane.png",
+		"path": ENEMY_S2_ROOT + "jade_crane.png",
 		"size": Vector2i(48, 48),
 		"base_scale": 0.5,
 		"color": Color("#46B8A6"),
 		"accent": Color("#D8FFF4"),
 	},
 	"censer_toad": {
-		"path": SPRITE_ROOT + "censer_toad.png",
+		"path": ENEMY_S2_ROOT + "censer_toad.png",
 		"size": Vector2i(56, 56),
 		"base_scale": 0.5,
 		"color": Color("#6A7D56"),
 		"accent": Color("#28E8D6"),
 	},
 	"stone_shishi": {
-		"path": SPRITE_ROOT + "stone_shishi.png",
+		"path": ENEMY_S2_ROOT + "stone_shishi.png",
 		"size": Vector2i(64, 64),
 		"base_scale": 0.5,
 		"color": Color("#8A8374"),
 		"accent": Color("#2EE6E6"),
 	},
 	"temple_bell": {
-		"path": SPRITE_ROOT + "temple_bell.png",
+		"path": ENEMY_S2_ROOT + "temple_bell.png",
 		"size": Vector2i(56, 56),
 		"base_scale": 0.5,
 		"color": Color("#C28A38"),
 		"accent": Color("#4BF2E6"),
 	},
 	"armored_koi": {
-		"path": SPRITE_ROOT + "armored_koi.png",
+		"path": ENEMY_S2_ROOT + "armored_koi.png",
 		"size": Vector2i(48, 48),
 		"base_scale": 0.5,
 		"color": Color("#D85432"),
 		"accent": Color("#FFD15C"),
 	},
 	"basalt_snapper": {
-		"path": SPRITE_ROOT + "basalt_snapper.png",
+		"path": ENEMY_S2_ROOT + "basalt_snapper.png",
 		"size": Vector2i(128, 128),
 		"base_scale": 0.515,
 		"color": Color("#384B4E"),
 		"accent": Color("#28F0E8"),
 	},
 	"leviathan_sluice": {
-		"path": SPRITE_ROOT + "leviathan_sluice.png",
+		"path": ENEMY_S2_ROOT + "leviathan_sluice.png",
 		"size": Vector2i(192, 192),
 		"base_scale": 0.5,
 		"color": Color("#2B9E8F"),
@@ -182,25 +189,25 @@ const ENEMY_ALIASES: Dictionary = {
 
 const PICKUP_SPECS: Dictionary = {
 	"xp": {
-		"path": SPRITE_ROOT + "pickup_xp.png",
+		"path": PICKUP_ROOT + "pickup_xp.png",
 		"size": Vector2i(12, 12),
 		"color": Color("#2EE69B"),
 		"accent": Color("#A3FFD6"),
 	},
 	"shard": {
-		"path": SPRITE_ROOT + "pickup_shard.png",
+		"path": PICKUP_ROOT + "pickup_shard.png",
 		"size": Vector2i(12, 12),
 		"color": Color("#FFCB3B"),
 		"accent": Color("#FFF294"),
 	},
 	"fusion_core": {
-		"path": SPRITE_ROOT + "pickup_fusion_core.png",
+		"path": PICKUP_ROOT + "pickup_fusion_core.png",
 		"size": Vector2i(18, 18),
 		"color": Color("#FFD54F"),
 		"accent": Color("#22DBFF"),
 	},
 	"heal": {
-		"path": SPRITE_ROOT + "pickup_heal.png",
+		"path": PICKUP_ROOT + "pickup_heal.png",
 		"size": Vector2i(14, 14),
 		"color": Color("#DE2F3E"),
 		"accent": Color("#FF7EB6"),
@@ -209,31 +216,31 @@ const PICKUP_SPECS: Dictionary = {
 
 const PROJECTILE_SPECS: Dictionary = {
 	"rail_bolt": {
-		"path": SPRITE_ROOT + "proj_rail_bolt.png",
+		"path": PROJECTILE_ROOT + "proj_rail_bolt.png",
 		"size": Vector2i(24, 10),
 		"color": Color("#22DBFF"),
 		"accent": Color("#FFFFFF"),
 	},
 	"flak_pellet": {
-		"path": SPRITE_ROOT + "proj_flak_pellet.png",
+		"path": PROJECTILE_ROOT + "proj_flak_pellet.png",
 		"size": Vector2i(10, 10),
 		"color": Color("#FF9F29"),
 		"accent": Color("#FFF7B2"),
 	},
 	"spark_bolt": {
-		"path": SPRITE_ROOT + "proj_spark_bolt.png",
+		"path": PROJECTILE_ROOT + "proj_spark_bolt.png",
 		"size": Vector2i(14, 8),
 		"color": Color("#8CF7FF"),
 		"accent": Color("#FFCB3B"),
 	},
 	"enemy_orb": {
-		"path": SPRITE_ROOT + "proj_enemy_orb.png",
+		"path": PROJECTILE_ROOT + "proj_enemy_orb.png",
 		"size": Vector2i(12, 12),
 		"color": Color("#FF2E7E"),
 		"accent": Color("#FFFFFF"),
 	},
 	"enemy_needle": {
-		"path": SPRITE_ROOT + "proj_enemy_needle.png",
+		"path": PROJECTILE_ROOT + "proj_enemy_needle.png",
 		"size": Vector2i(18, 6),
 		"color": Color("#FF3B30"),
 		"accent": Color("#FFFFFF"),
@@ -242,67 +249,67 @@ const PROJECTILE_SPECS: Dictionary = {
 
 const TILE_SPECS: Dictionary = {
 	"floor": {
-		"path": SPRITE_ROOT + "tile_floor.png",
+		"path": TILE_S1_ROOT + "tile_floor.png",
 		"size": Vector2i(32, 32),
 		"color": Color("#1A2033"),
 		"accent": Color("#222940"),
 	},
 	"wall": {
-		"path": SPRITE_ROOT + "tile_wall.png",
+		"path": TILE_S1_ROOT + "tile_wall.png",
 		"size": Vector2i(32, 32),
 		"color": Color("#3C4663"),
 		"accent": Color("#22DBFF"),
 	},
 	"bumper": {
-		"path": SPRITE_ROOT + "tile_bumper.png",
+		"path": TILE_S1_ROOT + "tile_bumper.png",
 		"size": Vector2i(28, 28),
 		"color": Color("#22DBFF"),
 		"accent": Color("#FFFFFF"),
 	},
 	"cursed_altar": {
-		"path": SPRITE_ROOT + "cursed_altar.png",
+		"path": TILE_S1_ROOT + "cursed_altar.png",
 		"size": Vector2i(68, 68),
 		"color": Color("#7A141C"),
 		"accent": Color("#F0C256"),
 	},
 	"floor_z2": {
-		"path": SPRITE_ROOT + "tile_floor_z2.png",
+		"path": TILE_S2_ROOT + "tile_floor_z2.png",
 		"size": Vector2i(32, 32),
 		"color": Color("#4C5446"),
 		"accent": Color("#22A89C"),
 	},
 	"wall_z2": {
-		"path": SPRITE_ROOT + "tile_wall_z2.png",
+		"path": TILE_S2_ROOT + "tile_wall_z2.png",
 		"size": Vector2i(32, 32),
 		"color": Color("#5A584A"),
 		"accent": Color("#36C4B8"),
 	},
 	"pillar_z2": {
-		"path": SPRITE_ROOT + "tile_pillar_z2.png",
+		"path": TILE_S2_ROOT + "tile_pillar_z2.png",
 		"size": Vector2i(56, 56),
 		"color": Color("#6B6452"),
 		"accent": Color("#32E6D6"),
 	},
 	"pillar_submerged_z2": {
-		"path": SPRITE_ROOT + "tile_pillar_submerged_z2.png",
+		"path": TILE_S2_ROOT + "tile_pillar_submerged_z2.png",
 		"size": Vector2i(56, 56),
 		"color": Color("#246874"),
 		"accent": Color("#64E8E0"),
 	},
 	"sunken_shrine_altar": {
-		"path": SPRITE_ROOT + "sunken_shrine_altar.png",
+		"path": TILE_S2_ROOT + "sunken_shrine_altar.png",
 		"size": Vector2i(68, 68),
 		"color": Color("#2F7B78"),
 		"accent": Color("#FFE066"),
 	},
 	"leviathan_segment": {
-		"path": SPRITE_ROOT + "leviathan_segment.png",
+		"path": ENEMY_S2_ROOT + "leviathan_segment.png",
 		"size": Vector2i(96, 96),
 		"color": Color("#2A9284"),
 		"accent": Color("#F5C443"),
 	},
 	"leviathan_tail_core": {
-		"path": SPRITE_ROOT + "leviathan_tail_core.png",
+		"path": ENEMY_S2_ROOT + "leviathan_tail_core.png",
 		"size": Vector2i(96, 96),
 		"color": Color("#248A82"),
 		"accent": Color("#38F8FF"),
@@ -311,15 +318,15 @@ const TILE_SPECS: Dictionary = {
 
 const BACKDROP_SPECS: Dictionary = {
 	"title": {
-		"path": SPRITE_ROOT + "bg_title_screen.png",
+		"path": BACKDROP_ROOT + "bg_title_screen.png",
 		"size": Vector2i(720, 1280),
 	},
 	"sector1_arena": {
-		"path": SPRITE_ROOT + "bg_sector1_arena.png",
+		"path": BACKDROP_ROOT + "bg_sector1_arena.png",
 		"size": Vector2i(720, 1280),
 	},
 	"sector2_arena": {
-		"path": SPRITE_ROOT + "bg_sector2_arena.png",
+		"path": BACKDROP_ROOT + "bg_sector2_arena.png",
 		"size": Vector2i(720, 1280),
 	},
 }

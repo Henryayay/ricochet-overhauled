@@ -9,3 +9,7 @@ export/
 Thumbs.db
 *.tmp
 *.bak
+
+# Local graph & plugin updater caches
+graphify-out/
+addons/.godot_ai_update/

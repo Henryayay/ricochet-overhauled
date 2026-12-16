@@ -105,7 +105,7 @@ class HeartsBarWidget extends Control:
 
 	func _draw() -> void:
 		var shake_x: float = sin(shake_timer * 70.0) * 3.0 * (shake_timer / 0.24) if shake_timer > 0.0 else 0.0
-		var spacing: float = 13.0 if max_hp <= 7 else 10.5
+		var spacing: float = minf(13.0, 94.0 / float(maxi(max_hp, 1)))
 		var start_x: float = 5.0 + shake_x
 		var cy: float = 7.5
 		for i in range(max_hp):
@@ -278,13 +278,26 @@ func _build_ui() -> void:
 	right_box.add_child(_shards_label)
 
 	_pause_btn = Button.new()
-	_pause_btn.text = "❚❚"
+	_pause_btn.text = ""
 	_pause_btn.custom_minimum_size = Vector2(28, 24)
-	UITheme.apply_button_style(_pause_btn, "ghost", UITheme.TEXT_PRIMARY, 10, 7)
+	UITheme.apply_button_style(_pause_btn, "ghost", UITheme.TEXT_PRIMARY, 10, 5)
 	_pause_btn.pressed.connect(func() -> void:
 		AudioManager.play_ui_click()
 		pause_toggled.emit()
 	)
+	var p_bars := HBoxContainer.new()
+	p_bars.set_anchors_preset(Control.PRESET_FULL_RECT)
+	p_bars.alignment = BoxContainer.ALIGNMENT_CENTER
+	p_bars.add_theme_constant_override("separation", 3)
+	p_bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for _b in range(2):
+		var bar := ColorRect.new()
+		bar.custom_minimum_size = Vector2(3, 10)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.color = UITheme.TEXT_PRIMARY
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		p_bars.add_child(bar)
+	_pause_btn.add_child(p_bars)
 	right_box.add_child(_pause_btn)
 
 	# 3. Compact Translucent Crimson Boss HP Bar (28px tall, sits in dedicated header lane above arena)

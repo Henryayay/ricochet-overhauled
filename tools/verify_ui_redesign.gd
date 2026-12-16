@@ -91,11 +91,55 @@ func _run_all() -> void:
 	await get_tree().create_timer(0.24, true).timeout
 	sanct.select_preview_building("apothecary")
 	_assert(sanct._build_drawer.visible and sanct._build_drawer.position.y >= 260.0 and sanct._build_drawer.position.y <= 360.0, "Build Preview Drawer must slide cleanly into bottom view (y=%s, h=%s)" % [str(sanct._build_drawer.position.y), str(sanct._build_drawer.size.y)])
+	_assert(sanct._build_drawer.get_combined_minimum_size().x <= 362.0, "Build Preview Drawer must never overflow 360px viewport width (min_x=%.1f)" % sanct._build_drawer.get_combined_minimum_size().x)
 	_assert(not hub_ov._sanctuary_dot.visible, "Sanctuary notification dot must hide while already on Sanctuary tab")
 	_assert(MetaManager.relic_shards == 200, "Selecting a trade in Build Drawer must preview ONLY without deducting Shards")
 	_assert(sanct.get_preview_building_id() == "apothecary", "Preview selection should track apothecary")
 	_assert(sanct.confirm_build_selected(), "Confirming build must place the previewed building")
 	_assert(MetaManager.relic_shards < 200 and MetaManager.get_town_building_count() == 1, "Confirming build must deduct shards and add 1 building")
+
+	# 5b. 2-Finger Multi-Touch Pinch-to-Zoom & Physical Zone 2 Portal verification
+	sanct.close_drawers()
+	await get_tree().process_frame
+	var zoom_before: float = sanct._town_world.get_zoom_value()
+	var t0 := InputEventScreenTouch.new()
+	t0.index = 0
+	t0.pressed = true
+	t0.position = Vector2(140.0, 260.0)
+	sanct._on_viewport_gui_input(t0)
+	var t1 := InputEventScreenTouch.new()
+	t1.index = 1
+	t1.pressed = true
+	t1.position = Vector2(220.0, 260.0)
+	sanct._on_viewport_gui_input(t1)
+	var d1 := InputEventScreenDrag.new()
+	d1.index = 1
+	d1.position = Vector2(260.0, 260.0)
+	sanct._on_viewport_gui_input(d1)
+	var zoom_after_pinch_out: float = sanct._town_world.get_zoom_value()
+	_assert(zoom_after_pinch_out > zoom_before + 0.05, "2-finger pinch spread must zoom in (before=%.3f, after=%.3f)" % [zoom_before, zoom_after_pinch_out])
+	var d2 := InputEventScreenDrag.new()
+	d2.index = 1
+	d2.position = Vector2(180.0, 260.0)
+	sanct._on_viewport_gui_input(d2)
+	var zoom_after_pinch_in: float = sanct._town_world.get_zoom_value()
+	_assert(zoom_after_pinch_in < zoom_after_pinch_out - 0.05, "2-finger pinch close must zoom out (before=%.3f, after=%.3f)" % [zoom_after_pinch_out, zoom_after_pinch_in])
+	t0.pressed = false
+	t1.pressed = false
+	sanct._on_viewport_gui_input(t0)
+	sanct._on_viewport_gui_input(t1)
+
+	# 5c. Physical Zone 2 Portal Travel & Zone 2 Build Drawer selection
+	MetaManager.debug_unlock_zone_2 = true
+	MetaManager._refresh_zone_unlocks()
+	_assert(sanct.trigger_zone_portal_travel(true), "Physical Zone Portal travel to Zone 2 must succeed when unlocked")
+	_assert(MetaManager.active_zone_id == "zone_2", "Portal travel must switch active_zone_id to zone_2")
+	sanct.open_build_drawer("pearl_alchemist")
+	await get_tree().process_frame
+	_assert(sanct.get_preview_building_id() == "pearl_alchemist", "Zone 2 Build Drawer must allow selecting Zone 2 buildings")
+	sanct.close_drawers()
+	MetaManager.debug_unlock_zone_2 = false
+	MetaManager.switch_zone("zone_1")
 
 	# 6. Codex Tab
 	hub_ov.switch_tab(2, false)

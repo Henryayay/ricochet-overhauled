@@ -750,8 +750,8 @@ func _refresh_hero_spotlight(animate_pop: bool = false) -> void:
 		UITheme.apply_button_style(_sector_1_btn, "gold" if sel_sec == "sector_1" else "ghost", Color(1.0, 0.98, 0.90) if sel_sec == "sector_1" else UITheme.TEXT_MUTED, 10, 6)
 		_sector_2_btn.disabled = not z2_open
 		if not z2_open:
-			_sector_2_btn.text = "II: LOCKED (F10 + 3xT3)"
-			UITheme.apply_button_style(_sector_2_btn, "ghost", UITheme.TEXT_MUTED, 9, 6)
+			_sector_2_btn.text = "II: LOCKED (F10)"
+			UITheme.apply_button_style(_sector_2_btn, "ghost", UITheme.TEXT_MUTED, 10, 6)
 		else:
 			_sector_2_btn.text = "II: SUNKEN TEMPLE"
 			UITheme.apply_button_style(_sector_2_btn, "gold" if sel_sec == "sector_2" else "ghost", Color(0.55, 0.98, 0.94) if sel_sec == "sector_2" else UITheme.TEXT_SECONDARY, 10, 6)
